@@ -711,6 +711,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AppUiAction.SetupWatchDevAndHealthPlatform -> setupWatchDevAndHealthPlatform()
             is AppUiAction.ToggleStockWatchShm -> toggleStockWatchShm(action.disableForLibreWrist)
             is AppUiAction.RunWatchAdbCommand -> runWatchAdbCommand(action.command, action.asRoot)
+            AppUiAction.CheckWatch4RootReadiness -> runWatchAdbTask { watchAdbRepository.checkWatch4RootReadiness() }
+            AppUiAction.PatchWatchBootOnWatch -> runWatchAdbTask { watchAdbRepository.patchWatchBootOnWatch() }
+            AppUiAction.RunWatchDirtyFragExploit -> runWatchAdbTask { watchAdbRepository.runDirtyFragExploit() }
+            AppUiAction.InstallWatchMagiskApk -> runWatchAdbTask { watchAdbRepository.installWatchMagiskApk() }
 
             AppUiAction.ClearEventLogs -> {
                 eventLogStore.clear()
@@ -2307,6 +2311,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 watchAdbRepository.runCustomShellCommand(command, asRoot)
             }
             emitMessage(msg.lines().lastOrNull().orEmpty().ifBlank { "Done" }, isError = !ok)
+        }
+    }
+
+    private fun runWatchAdbTask(block: () -> Pair<Boolean, String>) {
+        viewModelScope.launch {
+            val (ok, msg) = withContext(Dispatchers.IO) { block() }
+            val summary = msg.lines().lastOrNull { it.isNotBlank() }.orEmpty().ifBlank { "Done" }
+            emitMessage(summary, isError = !ok)
         }
     }
 

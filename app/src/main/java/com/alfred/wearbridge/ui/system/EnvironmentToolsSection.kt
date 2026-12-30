@@ -44,7 +44,6 @@ fun EnvironmentToolsSection(
     val rootHint = if (rootOk) null else "Requires Root"
     val dndReady = report.dndOk
     val adaptation = state.adaptationState
-    var showTransferGuide by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier,
@@ -75,55 +74,11 @@ fun EnvironmentToolsSection(
 
         Column {
             SectionHeader(
-                title = "Watch & Framework Tools",
-                subtitle = report.pluginVersion?.let { "Plugin $it" },
+                title = "Framework Tools",
+                subtitle = "Watch & pairing tools moved to Extensions → Tools & Plugin",
             )
             Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
             SurfaceCard {
-                BridgeActionRow(
-                    title = "Check Watch Firmware Update",
-                    summary = rootHint,
-                    summaryMaxLines = 1,
-                    enabled = canRoot,
-                    onClick = { onAction(AppUiAction.OpenWatchFirmwareUpdate) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Restart Watch Plugin",
-                    summary = rootHint,
-                    summaryMaxLines = 1,
-                    enabled = canRoot,
-                    onClick = { onAction(AppUiAction.RestartPlugin) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Open Galaxy Wearable",
-                    summary = null,
-                    onClick = { onAction(AppUiAction.OpenWearable) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Transfer Watch to New Phone",
-                    summary = "Wear OS 4+ migration & Root Bluedroid steps",
-                    onClick = { showTransferGuide = true },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Backup Watch Pairing (Root)",
-                    summary = rootHint ?: "Saves bluedroid + BT + Wearable/plugin data",
-                    summaryMaxLines = 2,
-                    enabled = canRoot,
-                    onClick = { onAction(AppUiAction.BackupWatchTransferState) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Restore Watch Pairing (Root)",
-                    summary = rootHint ?: "Restores bluedroid + BT + Wearable/plugin data",
-                    summaryMaxLines = 2,
-                    enabled = canRoot,
-                    onClick = { onAction(AppUiAction.RestoreWatchTransferState) },
-                )
-                CardDivider()
                 BridgeActionRow(
                     title = "Open LSPosed Manager",
                     summary = rootHint,
@@ -163,23 +118,4 @@ fun EnvironmentToolsSection(
             }
         }
     }
-
-    ConfirmDialog(
-        show = showTransferGuide,
-        title = "Transfer Watch Without Reset",
-        summary = "Option A — Built-in Wear OS 4+ Transfer:\n" +
-            "1. Watch: Settings → General → Transfer watch to new phone.\n" +
-            "2. Sign in to the SAME Google Account on the new phone & open Galaxy Wearable (keep Wearable Feature Unlock on).\n" +
-            "3. Never tap Reset/Unpair if an error pops up mid-transfer; restart Watch Plugin if watch faces hang.\n\n" +
-            "Option B — Automated Root Bluedroid + GMS Backup/Restore (same phone / ROM change / Wear OS 3):\n" +
-            "1. Tap Backup Watch Pairing (Root) — WearBridge automatically puts the watch in Airplane Mode if WatchLink or Wireless ADB is connected, then backs up Bluedroid, bt_conf.bak, GMS Wear DBs (node.db), Android/data, and Samsung BT/Accessory packages.\n" +
-            "2. On the new ROM/phone, sign in to the same Google Account first, then tap Restore Watch Pairing (Root).\n" +
-            "3. WearBridge clears GMS conflicts, restores pairing + GMS node keys, brings the watch back online if ADB/WatchLink is ready, and restarts the BT stack.",
-        confirmText = "Open Wearable",
-        onConfirm = {
-            showTransferGuide = false
-            onAction(AppUiAction.OpenWearable)
-        },
-        onDismiss = { showTransferGuide = false },
-    )
 }

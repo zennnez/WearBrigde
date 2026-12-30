@@ -141,6 +141,10 @@ sealed interface AppUiAction {
     data object SetupWatchDevAndHealthPlatform : AppUiAction
     data class ToggleStockWatchShm(val disableForLibreWrist: Boolean) : AppUiAction
     data class RunWatchAdbCommand(val command: String, val asRoot: Boolean = false) : AppUiAction
+    data object CheckWatch4RootReadiness : AppUiAction
+    data object PatchWatchBootOnWatch : AppUiAction
+    data object RunWatchDirtyFragExploit : AppUiAction
+    data object InstallWatchMagiskApk : AppUiAction
 
     data object ClearEventLogs : AppUiAction
     data object ClearSyncStats : AppUiAction

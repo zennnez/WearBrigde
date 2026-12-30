@@ -132,8 +132,8 @@ internal object SHealthDumpHook {
      * where a `content call` binder thread invokes `SleepDataProvider.call` before `afterAppCreate`.
      */
     fun installEarly(target: HookTarget) {
-        if (target.packageName != PackageNames.SHEALTH) return
-        if (target.processName != HealthBridgeContract.SHEALTH_REMOTE_PROCESS) return
+        if (!PackageNames.isSamsungHealthPackage(target.packageName)) return
+        if (target.processName != "${target.packageName}:remote") return
         if (!earlyInstalled.compareAndSet(false, true)) return
 
         val clazz = loadSamsungSqliteClass(target.classLoader)
@@ -149,8 +149,8 @@ internal object SHealthDumpHook {
     }
 
     fun install(target: HookTarget, application: Application) {
-        if (target.packageName != PackageNames.SHEALTH) return
-        if (target.processName != HealthBridgeContract.SHEALTH_REMOTE_PROCESS) {
+        if (!PackageNames.isSamsungHealthPackage(target.packageName)) return
+        if (target.processName != "${target.packageName}:remote") {
             HookLog.i("SHealth dump hook skipped in ${target.processName} (remote only)")
             return
         }

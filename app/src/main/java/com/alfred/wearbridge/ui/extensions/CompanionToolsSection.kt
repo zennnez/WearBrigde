@@ -30,12 +30,15 @@ import androidx.compose.ui.unit.dp
 import com.alfred.wearbridge.core.camera.MediaBridgeContract
 import com.alfred.wearbridge.core.camera.VoiceRecorderPathPolicy
 import com.alfred.wearbridge.core.config.SyncConfig
+import com.alfred.wearbridge.core.json.PureJson
+import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
 import com.alfred.wearbridge.presentation.AppUiAction
 import com.alfred.wearbridge.presentation.AppUiState
 import com.alfred.wearbridge.ui.compat.CompatAwareSwitchPreference
 import com.alfred.wearbridge.ui.components.ActionChip
 import com.alfred.wearbridge.ui.components.BridgeActionRow
 import com.alfred.wearbridge.ui.components.CardDivider
+import com.alfred.wearbridge.ui.components.ConfirmDialog
 import com.alfred.wearbridge.ui.components.SectionHeader
 import com.alfred.wearbridge.ui.components.SurfaceCard
 import com.alfred.wearbridge.ui.theme.WearBridgeTheme
@@ -49,9 +52,12 @@ import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
- * Watch Companion Tools via Samsung Watch Plugin channel:
- * 1. Companion switches (Voice Recorder boost, ROM/custom recorder auto-archive, remote Camera)
- * 2. Wireless ADB-free Watch APK Installer ([WatchApkInstallCard])
+ * Watch Companion Tools & Automation (Segment 2: "Tools & Plugin"):
+ * 1. Watch Companion Enhancements (Voice Recorder boost, ROM/custom recorder auto-archive, remote Camera)
+ * 2. Watch Transfer, eSIM & Wallet (Bluedroid/GMS backup & restore, LTE eSIM test mode, Google Wallet)
+ * 3. Watch4 One UI 8 Root & Wireless ADB (DirtyFrag/Magisk, Health Platform Dev, Debloat, Shell)
+ * 4. Watch Plugin & Firmware (Firmware update, Restart plugin, Open Galaxy Wearable)
+ * 5. Wireless ADB-free Watch APK Installer ([WatchApkInstallCard])
  */
 @Composable
 fun CompanionToolsSection(
@@ -64,7 +70,21 @@ fun CompanionToolsSection(
     val effective = state.effectiveConfig
     val archiveEnabled = effective.voiceRecorderAutoArchive
     val hasCustomDir = effective.customVoiceRecorderExportDir.isNotEmpty()
+    val rootOk = state.isRootGranted
+    val canRoot = state.canRunRoot
+    val rootHint = if (rootOk) null else "Requires Root"
+    val adb = state.watchAdb
+    val canWatchLink = state.watchPlugin.connected && !state.watchPlugin.executing && !state.watchPlugin.silentApkUploading
+    val canWatchAutomation = canWatchLink || (adb.connected && !adb.busy)
+    val adbReady = adb.connected && !adb.busy
+    val adbHint = if (adbReady) null else "Connect Watch Wireless ADB first"
+
     var showExportDirDialog by remember { mutableStateOf(false) }
+    var showTransferGuide by remember { mutableStateOf(false) }
+    var showWatch4RootGuide by remember { mutableStateOf(false) }
+    var showAdbConnectDialog by remember { mutableStateOf(false) }
+    var showAdbShellDialog by remember { mutableStateOf(false) }
+    var showDebloatPresetsDialog by remember { mutableStateOf(false) }
 
     val archiveTitle = when {
         state.isXiaomiRom && !hasCustomDir -> "Auto-Import to Mi Sound Recorder"
@@ -132,6 +152,213 @@ fun CompanionToolsSection(
         }
 
         Column {
+            SectionHeader(title = "Watch Transfer, eSIM & Wallet")
+            Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+            SurfaceCard {
+                BridgeActionRow(
+                    title = "Transfer Watch to New Phone",
+                    summary = "Wear OS 4+ migration & automated Root Bluedroid/GMS guide",
+                    summaryMaxLines = 2,
+                    onClick = { showTransferGuide = true },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Backup Watch Pairing (Root)",
+                    summary = rootHint ?: "Auto-enables Watch Airplane Mode (ADB/WatchLink) & saves Bluedroid + GMS node.db",
+                    summaryMaxLines = 2,
+                    enabled = canRoot,
+                    onClick = { onAction(AppUiAction.BackupWatchTransferState) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Restore Watch Pairing (Root)",
+                    summary = rootHint ?: "Restores Bluedroid + GMS node.db + BT stack & Wearable data",
+                    summaryMaxLines = 2,
+                    enabled = canRoot,
+                    onClick = { onAction(AppUiAction.RestoreWatchTransferState) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Enable Wearable eSIM Test Mode (Root)",
+                    summary = rootHint ?: "Patches Wearable esim_test flags, turns off Wi-Fi, & opens Wearable",
+                    summaryMaxLines = 2,
+                    enabled = canRoot,
+                    onClick = { onAction(AppUiAction.AutomateEsimSetup(disableWifi = true)) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Restore Phone Wi-Fi (Root)",
+                    summary = rootHint ?: "Re-enables Wi-Fi after standalone LTE eSIM activation",
+                    summaryMaxLines = 1,
+                    enabled = canRoot,
+                    onClick = { onAction(AppUiAction.SetPhoneWifiEnabled(true)) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Setup Google Wallet & NFC on Watch",
+                    summary = if (canWatchAutomation) {
+                        "Enables watch NFC & opens Google Wallet / Payment settings"
+                    } else {
+                        "Connect WatchLink or Wireless ADB first"
+                    },
+                    summaryMaxLines = 2,
+                    enabled = canWatchAutomation,
+                    onClick = { onAction(AppUiAction.SetupWatchGoogleWallet) },
+                )
+            }
+        }
+
+        Column {
+            SectionHeader(
+                title = "Watch4 One UI 8 Root & Wireless ADB",
+                subtitle = if (adb.connected) {
+                    "${adb.watchModel.ifBlank { adb.endpoint }} · ${adb.firmwareDisplayId.ifBlank { "ADB Ready" }}"
+                } else {
+                    adb.statusText
+                },
+            )
+            Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+            SurfaceCard {
+                BridgeActionRow(
+                    title = if (adb.connected) "Reconnect / Pair Watch Wireless ADB" else "Connect Watch Wireless ADB",
+                    summary = if (adb.connected) {
+                        "Connected: ${adb.endpoint} · CSC ${adb.cscSalesCode.ifBlank { "-" }} · Root: ${if (adb.watchRootActive) "Magisk" else "No"}"
+                    } else {
+                        "Pair or connect via IP:port (Watch Settings → Developer options → Wireless debugging)"
+                    },
+                    summaryMaxLines = 2,
+                    enabled = !adb.busy,
+                    onClick = { showAdbConnectDialog = true },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Discover Watch ADB (mDNS)",
+                    summary = if (adb.discoveredEndpoints.isNotEmpty()) {
+                        "Found: ${adb.discoveredEndpoints.joinToString(", ")}"
+                    } else {
+                        "Probe local adb binary & scan Wi-Fi network for watch debugging"
+                    },
+                    summaryMaxLines = 2,
+                    enabled = !adb.busy,
+                    onClick = { onAction(AppUiAction.RefreshWatchAdb) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Check Watch4 Root Readiness (ADB)",
+                    summary = adbHint ?: "Inspect model, JZG3 build, bootloader lock & /sdcard/WearBridge/watch_root",
+                    summaryMaxLines = 2,
+                    enabled = adbReady,
+                    onClick = { onAction(AppUiAction.CheckWatch4RootReadiness) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Patch boot.img On-Watch (ADB, armeabi-v7a)",
+                    summary = adbHint ?: "Pushes boot.img + Magisk from watch_root/ & runs BOOTMODE=false boot_patch.sh",
+                    summaryMaxLines = 2,
+                    enabled = adbReady,
+                    onClick = { onAction(AppUiAction.PatchWatchBootOnWatch) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Run DirtyFrag Root Exploit (ADB)",
+                    summary = adbHint ?: "Pushes DirtyFragSetup & dirtyfrag_exploit from watch_root/ & executes on watch",
+                    summaryMaxLines = 2,
+                    enabled = adbReady,
+                    onClick = { onAction(AppUiAction.RunWatchDirtyFragExploit) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Install Magisk APK on Watch (ADB)",
+                    summary = adbHint ?: "Installs Magisk*.apk from /sdcard/WearBridge/watch_root/",
+                    summaryMaxLines = 2,
+                    enabled = adbReady,
+                    onClick = { onAction(AppUiAction.InstallWatchMagiskApk) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Health Platform Dev Mode & ADB Keeper",
+                    summary = if (canWatchAutomation) {
+                        "Enables Health Platform dev mode, adb_wifi_enabled & SHM/LibreWrist sensor perms"
+                    } else {
+                        "Connect WatchLink or Wireless ADB first"
+                    },
+                    summaryMaxLines = 2,
+                    enabled = canWatchAutomation,
+                    onClick = { onAction(AppUiAction.SetupWatchDevAndHealthPlatform) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Disable Stock Watch SHM (for LibreWrist)",
+                    summary = if (canWatchAutomation) "Freezes stock watch SHM without uninstalling" else "Connect WatchLink or Wireless ADB first",
+                    summaryMaxLines = 1,
+                    enabled = canWatchAutomation,
+                    onClick = { onAction(AppUiAction.ToggleStockWatchShm(disableForLibreWrist = true)) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Enable Stock Watch SHM",
+                    summary = if (canWatchAutomation) "Restores stock watch SHM package" else "Connect WatchLink or Wireless ADB first",
+                    summaryMaxLines = 1,
+                    enabled = canWatchAutomation,
+                    onClick = { onAction(AppUiAction.ToggleStockWatchShm(disableForLibreWrist = false)) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "UAD / GitHub Watch Debloat Presets",
+                    summary = "Batch freeze/restore Telemetry, Bixby, Continuity & Preloads via ADB or WatchLink",
+                    summaryMaxLines = 2,
+                    onClick = { showDebloatPresetsDialog = true },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Run Watch Shell Command (ADB)",
+                    summary = adbHint ?: "Execute custom shell or su command directly on the watch",
+                    summaryMaxLines = 1,
+                    enabled = adbReady,
+                    onClick = { showAdbShellDialog = true },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Watch4 One UI 8 Root Setup Guide",
+                    summary = "Bootloader unlock, Bifrost JZG3, & /sdcard/WearBridge/watch_root/ staging",
+                    summaryMaxLines = 2,
+                    onClick = { showWatch4RootGuide = true },
+                )
+            }
+        }
+
+        Column {
+            SectionHeader(
+                title = "Watch Plugin & Firmware",
+                subtitle = state.environment.report.pluginVersion?.let { "Plugin $it" },
+            )
+            Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+            SurfaceCard {
+                BridgeActionRow(
+                    title = "Check Watch Firmware Update",
+                    summary = rootHint,
+                    summaryMaxLines = 1,
+                    enabled = canRoot,
+                    onClick = { onAction(AppUiAction.OpenWatchFirmwareUpdate) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Restart Watch Plugin",
+                    summary = rootHint,
+                    summaryMaxLines = 1,
+                    enabled = canRoot,
+                    onClick = { onAction(AppUiAction.RestartPlugin) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Open Galaxy Wearable",
+                    summary = null,
+                    onClick = { onAction(AppUiAction.OpenWearable) },
+                )
+            }
+        }
+
+        Column {
             SectionHeader(title = "ADB-Free Watch App Installer")
             Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
             WatchApkInstallCard(
@@ -153,6 +380,87 @@ fun CompanionToolsSection(
             onAction(AppUiAction.SetVoiceRecorderExportDir(nextDir))
         },
         onDismiss = { showExportDirDialog = false },
+    )
+
+    ConfirmDialog(
+        show = showTransferGuide,
+        title = "Transfer Watch Without Reset",
+        summary = "Option A — Built-in Wear OS 4+ Transfer:\n" +
+            "1. Watch: Settings → General → Transfer watch to new phone.\n" +
+            "2. Sign in to the SAME Google Account on the new phone & open Galaxy Wearable (keep Wearable Feature Unlock on).\n" +
+            "3. Never tap Reset/Unpair if an error pops up mid-transfer; restart Watch Plugin if watch faces hang.\n\n" +
+            "Option B — Automated Root Bluedroid + GMS Backup/Restore (same phone / ROM change / Wear OS 3):\n" +
+            "1. Tap Backup Watch Pairing (Root) — WearBridge automatically puts the watch in Airplane Mode if WatchLink or Wireless ADB is connected, then backs up Bluedroid, bt_conf.bak, GMS Wear DBs (node.db), Android/data, and Samsung BT/Accessory packages.\n" +
+            "2. On the new ROM/phone, sign in to the same Google Account first, then tap Restore Watch Pairing (Root).\n" +
+            "3. WearBridge clears GMS conflicts, restores pairing + GMS node keys, brings the watch back online if ADB/WatchLink is ready, and restarts the BT stack.",
+        confirmText = "Open Wearable",
+        onConfirm = {
+            showTransferGuide = false
+            onAction(AppUiAction.OpenWearable)
+        },
+        onDismiss = { showTransferGuide = false },
+    )
+
+    ConfirmDialog(
+        show = showWatch4RootGuide,
+        title = "Watch4 One UI 8 Root (DirtyFrag)",
+        summary = "1. Watch: Enable Developer options → OEM unlocking, then reboot to boot menu (hold both buttons → press Power 3x) to unlock bootloader.\n" +
+            "2. Connect Watch Wireless ADB above.\n" +
+            "3. Place files in /sdcard/WearBridge/watch_root/:\n" +
+            "   • boot.img (from Bifrost JZG3 matching SM-R860/SM-R870 + CSC)\n" +
+            "   • Magisk 31.1 armeabi-v7a (boot_patch.sh, util_functions.sh, magiskboot, magiskinit, magisk32, stub.apk)\n" +
+            "   • DirtyFragSetup, dirtyfrag_exploit, dfroot_bootstrap (NoszonyLab/galaxy-watch-wireless-root)\n" +
+            "   • Magisk*.apk\n" +
+            "4. Run Check Watch4 Root Readiness → Patch boot.img On-Watch → Run DirtyFrag Root Exploit → Install Magisk APK.",
+        confirmText = "Check Readiness",
+        onConfirm = {
+            showWatch4RootGuide = false
+            if (adbReady) onAction(AppUiAction.CheckWatch4RootReadiness)
+        },
+        onDismiss = { showWatch4RootGuide = false },
+    )
+
+    AdbConnectDialog(
+        show = showAdbConnectDialog,
+        initialEndpoint = adb.endpoint,
+        onDismiss = { showAdbConnectDialog = false },
+        onConnect = { ep, pairEp, pairCode ->
+            showAdbConnectDialog = false
+            onAction(AppUiAction.ConnectWatchAdb(endpoint = ep, pairEndpoint = pairEp, pairCode = pairCode))
+        },
+    )
+
+    AdbShellDialog(
+        show = showAdbShellDialog,
+        watchRootActive = adb.watchRootActive,
+        onDismiss = { showAdbShellDialog = false },
+        onRun = { cmd, asRoot ->
+            showAdbShellDialog = false
+            onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = asRoot))
+        },
+    )
+
+    DebloatPresetsDialog(
+        show = showDebloatPresetsDialog,
+        canSendWatchLink = canWatchLink,
+        adbConnected = adbReady,
+        onDismiss = { showDebloatPresetsDialog = false },
+        onRunPackageAction = { action, pkg ->
+            showDebloatPresetsDialog = false
+            val args = buildString(96) {
+                append('{')
+                PureJson.appendKey(this, "action", first = true)
+                PureJson.appendString(this, action)
+                PureJson.appendKey(this, "pkg", first = false)
+                PureJson.appendString(this, pkg)
+                append('}')
+            }
+            onAction(AppUiAction.RunWatchPluginCommand(WatchPluginCommand.PACKAGE_MANAGE, args))
+        },
+        onRunBatchPreset = { presetId, restore, preferAdb ->
+            showDebloatPresetsDialog = false
+            onAction(AppUiAction.RunWatchDebloatPreset(presetId = presetId, restore = restore, preferAdb = preferAdb))
+        },
     )
 }
 

@@ -15,7 +15,7 @@ This document consolidates the community XDA workflows integrated into **WearBri
 4. **Do not** tap *Reset* or *Unpair* if an error dialog appears mid-transfer. If watch faces or tiles stay stuck loading afterward, run **System → System Environment → Restart Watch Plugin**.
 
 ### Option B: Automated Root Bluedroid + GMS Backup & Restore (ROM Wipe or Wear OS 3)
-WearBridge automates the watch & phone steps under **System → System Environment → Watch & Framework Tools**:
+WearBridge automates the watch & phone steps under **Extensions → Tools & Plugin → Watch Transfer, eSIM & Wallet**:
 
 1. **Before wiping / switching ROMs** — tap **Backup Watch Pairing (Root)**:
    - WearBridge automatically enables **Airplane Mode** on the watch if WatchLink or Wireless ADB is connected (otherwise put the watch in Airplane Mode manually).
@@ -33,12 +33,12 @@ WearBridge automates the watch & phone steps under **System → System Environme
 > - [XDA — Officially install Google Pay through Play Store](https://xdaforums.com/t/officially-install-google-pay-through-play-store.4326823/)
 
 ### Automated Standalone LTE eSIM Setup (Non-Samsung / Different Carrier)
-In **Samsung Ecosystem Unlocks → Watch & eSIM Utilities**:
+In **Extensions → Tools & Plugin → Watch Transfer, eSIM & Wallet** (also in **Unlock → Samsung Pay & Watch Wallet**):
 1. Tap **Enable Wearable eSIM Test Mode (Root)**: WearBridge injects Galaxy Wearable's SharedPreferences (`esim_test` / beta eSIM flags), disables phone Wi-Fi for activation while preserving Bluetooth, and opens Galaxy Wearable to add the carrier's SM-DP+ activation code.
 2. When eSIM provisioning finishes, tap **Restore Phone Wi-Fi (Root)**.
 
 ### Automated Google Pay / Google Wallet Setup on Watch4+
-In **Samsung Ecosystem Unlocks → Watch & eSIM Utilities** (or **Extensions → WatchLink → Wireless ADB & Watch Automation**):
+In **Extensions → Tools & Plugin → Watch Transfer, eSIM & Wallet**:
 1. Tap **Setup Google Wallet & NFC on Watch**: WearBridge automatically pushes the NFC & Google Wallet configuration over Wireless ADB (`nfc_on`, `nfc_payment_default_component` → `com.google.android.apps.walletnfcrel`, Play Store launch if Wallet is missing, and screen-lock verification) or prompts the WatchLink companion if only WatchLink is online.
 2. Ensure a **PIN or Pattern** screen lock is set on the watch when adding cards.
 
@@ -52,15 +52,15 @@ In **Samsung Ecosystem Unlocks → Watch & eSIM Utilities** (or **Extensions →
 
 > Reference: [XDA — \[Guide\] Root Galaxy Watch 4 on One UI 8](https://xdaforums.com/t/guide-root-galaxy-watch-4-on-one-ui-8.4810633/)
 
-WearBridge integrates both **WatchLink (WearDirtyFrag)** and **Wireless ADB (`WatchAdbRepository`)** under **Extensions → WatchLink → Wireless ADB & Watch Automation**:
+WearBridge integrates **Watch4 One UI 8 Root & Wireless ADB** directly under **Extensions → Tools & Plugin**:
 
 - **mDNS Auto-Discovery & Pair/Connect**: Automatically discovers Watch4–8 Wireless Debugging endpoints on the local Wi-Fi network, or pairs/connects via IP:port + 6-digit pairing code using the phone's `adb` binary.
-- **One UI 8 Root (`DirtyFrag`) & Wireless ADB Keeper**: One-tap toggles enable watch Developer Options, Wireless ADB persistence (`adb_enabled`, `adb_wifi_enabled`, `adb_allowed_connection_time = 0`), OEM/root visibility checks, and Health Platform Developer Mode (`health_platform_dev_mode`) + Wear Services health flags for custom watch apps.
-- **Custom On-Watch ADB / Root Shell**: Execute arbitrary shell commands on the connected watch directly from WearBridge (with optional `su` elevation when Watch4–8 is rooted via Magisk 31.1 / DirtyFrag).
-
-Manual Watch4 One UI 8 Bootloader/Boot Patch Prerequisite (first-time unlock only):
-1. Enable **OEM unlocking** in watch Developer Options and unlock the bootloader from the boot menu (hold both buttons → press Power 3x).
-2. Fetch matching `SM-R860` / `SM-R870` `JZG3` firmware via Bifrost, patch `boot.img` **on the watch** with Magisk 31.1 `armeabi-v7a` (`BOOTMODE=false sh boot_patch.sh boot.img`), and flash using [`NoszonyLab/galaxy-watch-wireless-root`](https://github.com/NoszonyLab/galaxy-watch-wireless-root) (`DirtyFragSetup` + `/data/local/tmp/dirtyfrag_exploit`).
+- **Automated On-Watch Boot Patching & DirtyFrag Root**:
+  1. Unlock the bootloader on the watch (*Developer options → OEM unlocking*, boot menu via holding both buttons → press Power 3x).
+  2. Stage `boot.img` (from Bifrost `JZG3` for `SM-R860`/`SM-R870`), Magisk 31.1 `armeabi-v7a` (`boot_patch.sh`, `util_functions.sh`, `magiskboot`, `magiskinit`, `magisk32`, `stub.apk`), [`NoszonyLab/galaxy-watch-wireless-root`](https://github.com/NoszonyLab/galaxy-watch-wireless-root) (`DirtyFragSetup`, `dirtyfrag_exploit`, `dfroot_bootstrap`), and `Magisk*.apk` in `/sdcard/WearBridge/watch_root/`.
+  3. Tap **Check Watch4 Root Readiness (ADB)** → **Patch boot.img On-Watch (ADB, armeabi-v7a)** → **Run DirtyFrag Root Exploit (ADB)** → **Install Magisk APK on Watch (ADB)**.
+- **Health Platform Dev Mode & Wireless ADB Keeper**: One-tap toggles enable `adb_wifi_enabled`, grant `gw4-adb-keeper` `WRITE_SECURE_SETTINGS`, enable Health Platform Developer Mode (`health_platform_developer_mode`), and grant SHM/LibreWrist sensor permissions.
+- **Custom On-Watch ADB / Root Shell**: Execute arbitrary shell commands on the connected watch directly from WearBridge (with optional `su` elevation).
 
 ---
 
@@ -69,13 +69,15 @@ Manual Watch4 One UI 8 Bootloader/Boot Patch Prerequisite (first-time unlock onl
 > Reference: [XDA — \[RESTRICTIONS-REMOVED\] SHM 1.4.1.006 (One UI 6 or less) — End of Support](https://xdaforums.com/t/restrictions-removed-samsung-health-monitor-wearos-phone-watch-1-4-1-006-one-ui6-or-less-9th-apr-2025-end-of-support.4322527/)
 
 - **Legacy Dante63 SHM MOD (`1.4.1.006`)** for One UI 6 Watch or older reached **End of Support on April 9, 2025**.
-- **WearBridge** supports stock SHM (`1.3.0` – `1.5.4+`) directly on non-Samsung rooted phones via `ShmRegionHook`, plus one-tap **Freeze / Restore Stock Watch SHM** over WatchLink or Wireless ADB for clean switching between stock SHM and patched alternatives.
-- **Non-root / One UI 8–9 Watch alternative ([LibreWrist](https://github.com/LibreStatic/LibreWrist))**: WearBridge automatically detects installed LibreWrist packages (`io.openshm.patcher*`, `*.shealth`, `*.shmbridge*`, `*.shm`), automatically grants background/overlay/settings/notification `appops` & runtime permissions during **Keep-Alive**, and hooks LibreWrist `Samsung Health+` (`*.shealth`) via `HookEntry` + `HookOrchestrator` when ticked in LSPosed.
+- **WearBridge** supports stock SHM (`1.3.0` – `1.5.4+`) directly on non-Samsung rooted phones via `ShmRegionHook`, plus one-tap **Disable / Enable Stock Watch SHM** in **Extensions → Tools & Plugin** for clean switching.
+- **LibreWrist Coexistence & LSPosed Improvements ([LibreWrist](https://github.com/LibreStatic/LibreWrist))**:
+  - LibreWrist handles non-root APK patching for SHM (`*.shm` / `*.shealthmonitor`), Alarm, and Bridge (`*.shmbridge*`) on its own; WearBridge automatically discovers all installed LibreWrist packages in **Keep-Alive** and auto-grants background, overlay, settings, and notification permissions.
+  - For LibreWrist **`Samsung Health+` (`*.shealth`)**, when enabled in LSPosed, WearBridge routes it through `SHealthRegionHook` (fixing mainland China SIM / non-China account blocks, `CscChinaRepository.isChinaDevice()`, `FlavorUtil.isChinaApk()`, and `GmsWearableHelper`) and `SHealthDumpHook` (`:remote` process).
 
 ---
 
 ## 5. AOSP / Google Apps & Automated Watch Debloating
 
 - **AOSP / Google Apps**: WearBridge detects Google Clock (`com.google.android.deskclock`), Google Recorder (`com.google.android.apps.recorder`), Google Camera (`com.google.android.GoogleCamera`), AOSP Camera2 (`com.android.camera2`), LineageOS Aperture (`org.lineageos.aperture`), ColorOS Camera (`com.oplus.camera`), Google Fit (`com.google.android.apps.fitness` via Health Connect), and Google Wallet (`com.google.android.apps.walletnfcrel`).
-- **Batch Watch Debloater**: Open **Extensions → WatchLink → App Manager & Debloat → UAD / GitHub Presets** to execute curated Universal Android Debloater (UAD) & community Galaxy Watch presets (*Telemetry/Diagnostics*, *Bixby Voice*, *Non-Samsung Continuity/Cloud*, *Optional Preloads*) **directly on the watch** via **Wireless ADB** (`pm disable-user` / `pm enable` batch) or **WatchLink** sequential commands, or export the script.
+- **Batch Watch Debloater**: Open **Extensions → Tools & Plugin → Watch4 One UI 8 Root & Wireless ADB → UAD / GitHub Watch Debloat Presets** to execute curated Universal Android Debloater (UAD) & community Galaxy Watch presets (*Telemetry/Diagnostics*, *Bixby Voice*, *Non-Samsung Continuity/Cloud*, *Optional Preloads*) **directly on the watch** via **Wireless ADB** (`pm disable-user` / `pm enable` batch) or **WatchLink** sequential commands, or export the script.
 

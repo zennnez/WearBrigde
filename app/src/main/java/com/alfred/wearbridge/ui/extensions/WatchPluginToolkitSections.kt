@@ -1687,7 +1687,7 @@ private fun CustomBgSuppressDialog(
 }
 
 @Composable
-private fun DebloatPresetsDialog(
+internal fun DebloatPresetsDialog(
     show: Boolean,
     canSendWatchLink: Boolean,
     adbConnected: Boolean,
@@ -1912,7 +1912,7 @@ private fun AdbConnectDialog(
 }
 
 @Composable
-private fun AdbShellDialog(
+internal fun AdbShellDialog(
     show: Boolean,
     watchRootActive: Boolean,
     onDismiss: () -> Unit,

@@ -374,7 +374,7 @@ internal object SHealthRegionHook {
     }
 
     fun install(target: HookTarget) {
-        if (target.packageName != PackageNames.SHEALTH) return
+        if (!PackageNames.isSamsungHealthPackage(target.packageName)) return
 
         var chinaAccountMethod: Method? = null
         safely("SHealth china account") {

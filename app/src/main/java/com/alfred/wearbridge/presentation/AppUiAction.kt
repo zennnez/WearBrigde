@@ -28,6 +28,8 @@ sealed interface AppUiAction {
     data object OpenWatchFirmwareUpdate : AppUiAction
     data object OpenLsposedManager : AppUiAction
     data object RepairSpayDatabase : AppUiAction
+    data object BackupWatchTransferState : AppUiAction
+    data object RestoreWatchTransferState : AppUiAction
 
     // Non-root system settings & external app navigation
     data object OpenDndSettings : AppUiAction

@@ -109,6 +109,22 @@ fun EnvironmentToolsSection(
                 )
                 CardDivider()
                 BridgeActionRow(
+                    title = "Backup Watch Pairing (Root)",
+                    summary = rootHint ?: "Saves bluedroid keys + Wearable/plugin data to /sdcard/WearBridge",
+                    summaryMaxLines = 2,
+                    enabled = canRoot,
+                    onClick = { onAction(AppUiAction.BackupWatchTransferState) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Restore Watch Pairing (Root)",
+                    summary = rootHint ?: "Restores bluedroid keys + Wearable/plugin data without watch reset",
+                    summaryMaxLines = 2,
+                    enabled = canRoot,
+                    onClick = { onAction(AppUiAction.RestoreWatchTransferState) },
+                )
+                CardDivider()
+                BridgeActionRow(
                     title = "Open LSPosed Manager",
                     summary = rootHint,
                     summaryMaxLines = 1,

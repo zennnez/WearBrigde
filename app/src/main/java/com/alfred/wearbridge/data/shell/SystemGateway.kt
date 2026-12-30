@@ -210,6 +210,80 @@ class SystemGateway(
         }
     }
 
+    /**
+     * Backs up `/data/misc/bluedroid` pairing keys, Bluetooth name, and Galaxy Wearable /
+     * watch plugin app data to `/sdcard/WearBridge/watch_transfer_backup` for migrating to
+     * another phone without resetting the watch.
+     */
+    fun backupWatchTransferState(): ShellResult {
+        val backupRoot = "/sdcard/WearBridge/watch_transfer_backup"
+        val bluedroidDir = "$backupRoot/bluedroid"
+        val appsDir = "$backupRoot/apps"
+        val targetPkgs = (listOf(PackageNames.WEARABLE) + PackageNames.PLUGIN_PACKAGES)
+            .filter { pkg ->
+                try {
+                    appContext.packageManager.getPackageInfo(pkg, 0)
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        val appBackupCmds = targetPkgs.joinToString("; ") { pkg ->
+            "if [ -d /data/data/$pkg ]; then " +
+                "tar --exclude='cache' --exclude='code_cache' -cf $appsDir/$pkg.tar -C /data/data/$pkg .; " +
+                "fi"
+        }
+        return shell.exec(
+            "mkdir -p $bluedroidDir $appsDir",
+            "if [ ! -f /data/misc/bluedroid/bt_config.conf ]; then " +
+                "echo 'Missing /data/misc/bluedroid/bt_config.conf'; exit 1; fi",
+            "cp -f /data/misc/bluedroid/bt_config.conf $bluedroidDir/bt_config.conf",
+            "if [ -f /data/misc/bluedroid/bt_config.bak ]; then " +
+                "cp -f /data/misc/bluedroid/bt_config.bak $bluedroidDir/bt_config.bak; fi",
+            "settings get secure bluetooth_name > $bluedroidDir/bt_name.txt 2>/dev/null || true",
+            appBackupCmds.ifEmpty { "true" },
+        )
+    }
+
+    /**
+     * Restores `/data/misc/bluedroid` pairing keys, Bluetooth name, and Galaxy Wearable /
+     * watch plugin app data from `/sdcard/WearBridge/watch_transfer_backup` onto this phone.
+     */
+    fun restoreWatchTransferState(): ShellResult {
+        val backupRoot = "/sdcard/WearBridge/watch_transfer_backup"
+        val bluedroidDir = "$backupRoot/bluedroid"
+        val appsDir = "$backupRoot/apps"
+        val targetPkgs = listOf(PackageNames.WEARABLE) + PackageNames.PLUGIN_PACKAGES
+        val stopCmds = targetPkgs.joinToString("; ") { "am force-stop $it 2>/dev/null || true" }
+        val restoreAppsCmd = targetPkgs.joinToString("; ") { pkg ->
+            "if [ -f $appsDir/$pkg.tar ] && [ -d /data/data/$pkg ]; then " +
+                "UG=\$(stat -c '%u:%g' /data/data/$pkg) && " +
+                "tar -xf $appsDir/$pkg.tar -C /data/data/$pkg && " +
+                "chown -R \"\$UG\" /data/data/$pkg && " +
+                "restorecon -R /data/data/$pkg 2>/dev/null || true; " +
+                "fi"
+        }
+        return shell.exec(
+            "if [ ! -f $bluedroidDir/bt_config.conf ]; then " +
+                "echo 'Backup not found at $bluedroidDir/bt_config.conf'; exit 1; fi",
+            "cmd bluetooth_manager disable >/dev/null 2>&1 || svc bluetooth disable >/dev/null 2>&1 || true",
+            "sleep 1",
+            stopCmds,
+            "if [ -s $bluedroidDir/bt_name.txt ]; then " +
+                "BT_NAME=\$(tr -d '\\r\\n' < $bluedroidDir/bt_name.txt); " +
+                "if [ -n \"\$BT_NAME\" ] && [ \"\$BT_NAME\" != \"null\" ]; then " +
+                "settings put secure bluetooth_name \"\$BT_NAME\" 2>/dev/null || true; " +
+                "fi; fi",
+            "cp -f $bluedroidDir/bt_config.conf /data/misc/bluedroid/bt_config.conf",
+            "if [ -f $bluedroidDir/bt_config.bak ]; then " +
+                "cp -f $bluedroidDir/bt_config.bak /data/misc/bluedroid/bt_config.bak; fi",
+            "chown 1002:1002 /data/misc/bluedroid/bt_config.* && chmod 0660 /data/misc/bluedroid/bt_config.*",
+            "restorecon -R /data/misc/bluedroid 2>/dev/null || true",
+            restoreAppsCmd,
+            "cmd bluetooth_manager enable >/dev/null 2>&1 || svc bluetooth enable >/dev/null 2>&1 || true",
+        )
+    }
+
     // ---------------------------------------------------------------- Settings & App Intents
 
     private fun launch(context: Context, intent: Intent): Boolean = try {

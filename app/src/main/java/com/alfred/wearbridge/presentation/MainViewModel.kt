@@ -390,6 +390,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 successMessage = "Initialized; reopen Samsung Pay to apply",
             ) { systemGateway.initGearDatabase() }
 
+            AppUiAction.BackupWatchTransferState -> runRootAction(
+                title = "Backup Watch Pairing (Root)",
+                successMessage = "Saved bluedroid & Wearable data to /sdcard/WearBridge/watch_transfer_backup",
+            ) { systemGateway.backupWatchTransferState() }
+
+            AppUiAction.RestoreWatchTransferState -> runRootAction(
+                title = "Restore Watch Pairing (Root)",
+                successMessage = "Restored bluedroid & Wearable data; open Galaxy Wearable or reboot if needed",
+            ) { systemGateway.restoreWatchTransferState() }
+
             AppUiAction.OpenDndSettings -> emitIntent("Unable to open DND access settings") { ctx ->
                 systemGateway.openDndAccessSettings(ctx)
             }

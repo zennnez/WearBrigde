@@ -24,6 +24,7 @@
         <package android:name="com.android.deskclock" />
         <package android:name="com.google.android.deskclock" />
         <package android:name="com.android.camera" />
+        <package android:name="com.oplus.camera" />
         <package android:name="com.google.android.GoogleCamera" />
         <package android:name="com.android.camera2" />
         <package android:name="org.lineageos.aperture" />
@@ -34,6 +35,7 @@
         <package android:name="com.android.bluetooth" />
         <package android:name="com.google.android.bluetooth" />
         <package android:name="com.google.android.gms" />
+        <package android:name="com.google.android.apps.fitness" />
         <package android:name="com.google.android.healthconnect.controller" />
         <package android:name="com.google.android.apps.healthdata" />
         <package android:name="com.milink.service" />

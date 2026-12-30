@@ -164,7 +164,11 @@ object CameraAdapterRegistry {
             ?: context?.let(::resolveDefaultCameraPackage)
         return DefaultSystemCameraAdapter(
             resolvedPackage = pkg,
-            mediaStorePrefix = if (pkg == PackageNames.GOOGLE_CAMERA) "DCIM/Camera%" else "DCIM/%",
+            mediaStorePrefix = if (pkg == PackageNames.GOOGLE_CAMERA || pkg == PackageNames.OPLUS_CAMERA) {
+                "DCIM/Camera%"
+            } else {
+                "DCIM/%"
+            },
         )
     }
 

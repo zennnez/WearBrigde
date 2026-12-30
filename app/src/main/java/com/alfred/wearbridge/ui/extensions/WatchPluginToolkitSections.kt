@@ -26,11 +26,14 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alfred.wearbridge.core.health.PureJson
+import com.alfred.wearbridge.core.watchlink.WatchDebloatCatalog
 import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
 import com.alfred.wearbridge.presentation.AppUiAction
 import com.alfred.wearbridge.presentation.AppUiState
@@ -90,6 +93,7 @@ fun WatchPluginToolkitSections(
     var showPermDialog by remember { mutableStateOf(false) }
     var showGestureDialog by remember { mutableStateOf(false) }
     var showBgSuppressDialog by remember { mutableStateOf(false) }
+    var showDebloatPresetsDialog by remember { mutableStateOf(false) }
 
     val silentApkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -395,6 +399,11 @@ fun WatchPluginToolkitSections(
                     text = "Manage Package",
                     enabled = canSend,
                     onClick = { showPkgDialog = true },
+                )
+                ToolkitCommandChip(
+                    text = "UAD / GitHub Presets",
+                    enabled = true,
+                    onClick = { showDebloatPresetsDialog = true },
                 )
             }
         }
@@ -827,6 +836,17 @@ fun WatchPluginToolkitSections(
         onDismiss = { showPkgDialog = false },
         onExecute = { action, pkg ->
             showPkgDialog = false
+            dispatch(WatchPluginCommand.PACKAGE_MANAGE, argsObj("action" to action, "pkg" to pkg))
+        },
+    )
+
+    // Dialog 1b: UAD / GitHub Watch Debloat Presets
+    DebloatPresetsDialog(
+        show = showDebloatPresetsDialog,
+        canSendWatchLink = canSend,
+        onDismiss = { showDebloatPresetsDialog = false },
+        onRunPackageAction = { action, pkg ->
+            showDebloatPresetsDialog = false
             dispatch(WatchPluginCommand.PACKAGE_MANAGE, argsObj("action" to action, "pkg" to pkg))
         },
     )
@@ -1537,6 +1557,115 @@ private fun CustomBgSuppressDialog(
             }
             TextButton(
                 text = "Cancel",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DebloatPresetsDialog(
+    show: Boolean,
+    canSendWatchLink: Boolean,
+    onDismiss: () -> Unit,
+    onRunPackageAction: (action: String, pkg: String) -> Unit,
+) {
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    var selectedId by remember(show) { mutableStateOf(WatchDebloatCatalog.PRESETS.first().id) }
+    var copiedMessage by remember(show) { mutableStateOf<String?>(null) }
+    val preset = WatchDebloatCatalog.PRESETS.firstOrNull { it.id == selectedId }
+        ?: WatchDebloatCatalog.PRESETS.first()
+
+    WindowDialog(
+        show = show,
+        title = "UAD / GitHub Watch Debloat",
+        summary = "Select a curated Galaxy Watch debloat preset. Tap a package to freeze via WatchLink, or copy the Wireless ADB script.",
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (item in WatchDebloatCatalog.PRESETS) {
+                    val active = item.id == preset.id
+                    Box(
+                        modifier = Modifier
+                            .clip(WearBridgeTokens.PillShape)
+                            .background(if (active) colors.primaryContainer else colors.well)
+                            .border(
+                                width = if (active) WearBridgeTokens.SelectedBorder else WearBridgeTokens.HairlineBorder,
+                                color = if (active) colors.primary else colors.controlBorder,
+                                shape = WearBridgeTokens.PillShape,
+                            )
+                            .clickable(role = Role.Tab) {
+                                selectedId = item.id
+                                copiedMessage = null
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = type.badge.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                            color = if (active) colors.onPrimaryContainer else colors.inkSecondary,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = preset.summary,
+                style = type.caption,
+                color = colors.inkSecondary,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (pkg in preset.packages) {
+                    ToolkitCommandChip(
+                        text = "Freeze ${pkg.label}",
+                        enabled = canSendWatchLink,
+                        onClick = { onRunPackageAction("disable", pkg.packageName) },
+                    )
+                }
+            }
+            copiedMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = type.caption,
+                    color = colors.primary,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    text = "Copy ADB Disable",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(preset.buildAdbDisableScript()))
+                        copiedMessage = "Copied ${preset.packages.size} disable commands"
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+                TextButton(
+                    text = "Copy ADB Restore",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(preset.buildAdbRestoreScript()))
+                        copiedMessage = "Copied ${preset.packages.size} restore commands"
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            TextButton(
+                text = "Close",
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
             )

@@ -78,6 +78,7 @@ data class DeviceCapabilities(
         const val PROVIDER_GOOGLE_DESKCLOCK = "google_deskclock"
         const val PROVIDER_MI_HEALTH = "mi_health"
         const val PROVIDER_XIAOMI_CAMERA = "xiaomi_camera"
+        const val PROVIDER_OPLUS_CAMERA = "oplus_camera"
         const val PROVIDER_GOOGLE_CAMERA = "google_camera"
         const val PROVIDER_DEFAULT_CAMERA = "default_system_camera"
         const val PROVIDER_XIAOMI_RECORDER = "xiaomi_sound_recorder"

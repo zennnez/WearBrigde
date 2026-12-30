@@ -143,6 +143,13 @@ class DeviceCapabilityProbe(
                     hostPackage = PackageNames.CAMERA,
                 )
 
+                oplusCameraActive -> CapabilityResolution(
+                    id = CapabilityId.CAMERA_CONTROLLER,
+                    availability = CapabilityAvailability.AVAILABLE,
+                    providerId = DeviceCapabilities.PROVIDER_OPLUS_CAMERA,
+                    hostPackage = PackageNames.OPLUS_CAMERA,
+                )
+
                 defaultCameraPkg == PackageNames.GOOGLE_CAMERA -> CapabilityResolution(
                     id = CapabilityId.CAMERA_CONTROLLER,
                     availability = CapabilityAvailability.AVAILABLE,

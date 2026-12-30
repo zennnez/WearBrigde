@@ -91,7 +91,7 @@ fun BusyBanner(
         ) {
             InfiniteProgressIndicator(modifier = Modifier.size(16.dp))
             Text(
-                text = "正在执行：${taskTitle.orEmpty()}…",
+                text = "Running: ${taskTitle.orEmpty()}…",
                 style = WearBridgeTheme.typography.label,
                 color = colors.inkPrimary,
                 maxLines = 1,
@@ -114,7 +114,7 @@ fun FailureDialog(
 
     WindowDialog(
         show = failure != null,
-        title = failure?.let { "${it.title} 失败" },
+        title = failure?.let { "${it.title} Failed" },
         onDismissRequest = onDismiss,
     ) {
         val output = failure?.output.orEmpty()
@@ -128,7 +128,7 @@ fun FailureDialog(
                 .padding(14.dp),
         ) {
             Text(
-                text = output.ifBlank { "未返回详细日志。" },
+                text = output.ifBlank { "No detailed log returned." },
                 style = type.codeMono,
                 color = colors.inkSecondary,
             )
@@ -139,12 +139,12 @@ fun FailureDialog(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TextButton(
-                text = "复制日志",
+                text = "Copy Log",
                 onClick = { onCopy(output) },
                 modifier = Modifier.weight(1f),
             )
             TextButton(
-                text = "知道了",
+                text = "Got It",
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -174,7 +174,7 @@ fun ConfirmDialog(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TextButton(
-                text = "取消",
+                text = "Cancel",
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
             )
@@ -204,7 +204,7 @@ fun ReleaseNotesSheet(
 
     WindowBottomSheet(
         show = show && update != null,
-        title = update?.let { "发现新版本 ${it.tag}" },
+        title = update?.let { "New Version ${it.tag}" },
         onDismissRequest = onDismiss,
     ) {
         if (update != null) {
@@ -221,7 +221,7 @@ fun ReleaseNotesSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     StatusPill(
-                        text = if (update.isPrerelease) "测试版" else "正式版",
+                        text = if (update.isPrerelease) "Beta" else "Stable",
                         contentColor = if (update.isPrerelease) colors.onWarningContainer else colors.onPrimaryContainer,
                         containerColor = if (update.isPrerelease) colors.warningContainer else colors.primaryContainer,
                     )
@@ -255,7 +255,7 @@ fun ReleaseNotesSheet(
                 ) {
                     Text(
                         text = update.notes.ifBlank {
-                            "此版本通过 GitHub Releases 发布，点击下方按钮即可在应用内直接下载并安装更新。"
+                            "Released via GitHub Releases. Tap below to download and install the update in-app."
                         },
                         style = type.body,
                         color = colors.inkPrimary,
@@ -266,10 +266,10 @@ fun ReleaseNotesSheet(
                     UpdateDownloadState.Idle -> {
                         val sizeSuffix = update.apkSizeBytes
                             ?.takeIf { it > 0L }
-                            ?.let { "（${UpdateDownloader.formatByteSize(it)}）" }
+                            ?.let { " (${UpdateDownloader.formatByteSize(it)})" }
                             .orEmpty()
                         TextButton(
-                            text = "立即下载更新$sizeSuffix",
+                            text = "Download Update$sizeSuffix",
                             onClick = { onDownload(false) },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -297,9 +297,9 @@ fun ReleaseNotesSheet(
                             ) {
                                 Text(
                                     text = if (downloadState.downloadedBytes > 0L) {
-                                        "正在应用内下载安装包…"
+                                        "Downloading APK…"
                                     } else {
-                                        "正在连接下载服务器…"
+                                        "Connecting to download server…"
                                     },
                                     modifier = Modifier.weight(1f),
                                     style = type.label,
@@ -348,7 +348,7 @@ fun ReleaseNotesSheet(
                                 val sizeText = if (downloadState.totalBytes > 0L) {
                                     "$downloadedText / ${UpdateDownloader.formatByteSize(downloadState.totalBytes)}"
                                 } else {
-                                    "已下载 $downloadedText"
+                                    "Downloaded $downloadedText"
                                 }
                                 Text(
                                     text = sizeText,
@@ -372,7 +372,7 @@ fun ReleaseNotesSheet(
                         }
 
                         TextButton(
-                            text = "取消下载",
+                            text = "Cancel Download",
                             onClick = onCancelDownload,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -382,9 +382,9 @@ fun ReleaseNotesSheet(
                         val sizeText = UpdateDownloader.formatByteSize(downloadState.fileSizeBytes)
                         InlineCallout(
                             text = if (downloadState.needsInstallPermission) {
-                                "安装包已就绪（$sizeText），请先授予 WearBridge「安装未知应用」权限"
+                                "Package ready ($sizeText). Please grant WearBridge \"Install unknown apps\" permission first."
                             } else {
-                                "安装包已下载完成（$sizeText），点击下方按钮直接安装"
+                                "Download complete ($sizeText). Tap below to install."
                             },
                             tone = if (downloadState.needsInstallPermission) {
                                 CalloutTone.WARNING
@@ -397,12 +397,12 @@ fun ReleaseNotesSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             TextButton(
-                                text = "重新下载",
+                                text = "Redownload",
                                 onClick = { onDownload(true) },
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(
-                                text = if (downloadState.needsInstallPermission) "授权并安装" else "立即安装",
+                                text = if (downloadState.needsInstallPermission) "Grant & Install" else "Install Now",
                                 onClick = onInstall,
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -412,11 +412,11 @@ fun ReleaseNotesSheet(
 
                     is UpdateDownloadState.Failed -> {
                         InlineCallout(
-                            text = "下载失败：${downloadState.message}",
+                            text = "Download failed: ${downloadState.message}",
                             tone = CalloutTone.DANGER,
                         )
                         TextButton(
-                            text = "重试下载",
+                            text = "Retry Download",
                             onClick = { onDownload(true) },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -437,75 +437,75 @@ private data class ScopeEntry(
 
 private val ScopeEntries = listOf(
     ScopeEntry(
-        "Galaxy Watch 插件 (Watch8+)",
+        "Galaxy Watch Plugin (Watch8+)",
         PackageNames.PLUGIN,
-        "双向勿扰/影院/时钟/日历联动、电量遥测、Wi-Fi 同步、相机/录音桥接与穿戴解锁",
+        "Bidirectional DND/Theater/Clock/Calendar sync, battery telemetry, Wi-Fi sync, camera/recorder bridge & wearable unlocks",
         true,
     ),
     ScopeEntry(
-        "Galaxy Watch7 插件",
+        "Galaxy Watch7 Plugin",
         PackageNames.PLUGIN_WATCH7,
-        "Watch7 全套双向同步、电量遥测、Wi-Fi 同步、相机/录音桥接与穿戴解锁",
+        "Watch7 full bidirectional sync, battery telemetry, Wi-Fi sync, camera/recorder bridge & wearable unlocks",
         true,
     ),
     ScopeEntry(
-        "Galaxy Watch6 插件",
+        "Galaxy Watch6 Plugin",
         PackageNames.PLUGIN_WATCH6,
-        "Watch6 全套双向同步、电量遥测、Wi-Fi 同步、相机/录音桥接与穿戴解锁",
+        "Watch6 full bidirectional sync, battery telemetry, Wi-Fi sync, camera/recorder bridge & wearable unlocks",
         true,
     ),
     ScopeEntry(
-        "Galaxy Watch5 插件",
+        "Galaxy Watch5 Plugin",
         PackageNames.HEART_PLUGIN,
-        "Watch5/5 Pro 全套双向同步、电量遥测、Wi-Fi 同步、相机/录音桥接与穿戴解锁",
+        "Watch5/5 Pro full bidirectional sync, battery telemetry, Wi-Fi sync, camera/recorder bridge & wearable unlocks",
         true,
     ),
     ScopeEntry(
-        "Galaxy Watch 插件 (Watch4/FE)",
+        "Galaxy Watch Plugin (Watch4/FE)",
         PackageNames.WATER_PLUGIN,
-        "Watch4/FE（及部分旧版 Watch）全套双向同步、电量遥测、Wi-Fi 同步、相机/录音桥接与穿戴解锁",
+        "Watch4/FE (and older Watch models) full bidirectional sync, battery telemetry, Wi-Fi sync, camera/recorder bridge & wearable unlocks",
         true,
     ),
     ScopeEntry(
-        "小米时钟",
+        "Xiaomi Clock",
         PackageNames.DESKCLOCK,
-        "手机闹钟、倒计时与世界时钟双向同步、响铃提醒推送与手表端控制",
+        "Bidirectional phone alarm, timer, and world clock sync, ringing push, and watch-side controls",
         false,
     ),
     ScopeEntry(
-        "三星健康",
+        "Samsung Health",
         PackageNames.SHEALTH,
-        "中国区与进阶特性解锁、21 类手表健康与运动数据无头导出",
+        "CN region & advanced feature unlocks, headless export of 21 watch health and workout categories",
         false,
     ),
     ScopeEntry(
-        "三星健康监测器",
+        "Samsung Health Monitor",
         PackageNames.SHM,
-        "ECG 心电图与血压监测地区解锁及可选年龄限制解除",
+        "ECG and blood pressure region unlock and optional age restriction removal",
         false,
     ),
     ScopeEntry(
-        "三星智能卡 (Gear)",
+        "Samsung Pay (Gear)",
         PackageNames.SPAY_GEAR,
-        "设备解锁、跳过更新检测与账号令牌修复",
+        "Device unlock, skip update check, and account token repair",
         false,
     ),
     ScopeEntry(
-        "小米运动健康",
+        "Mi Fitness",
         PackageNames.MI_HEALTH,
-        "后台无头写入 21 类手表健康、运动与睡眠数据",
+        "Headless background import of 21 watch health, workout, and sleep data categories",
         false,
     ),
     ScopeEntry(
-        "系统蓝牙 (AOSP / OEM)",
+        "System Bluetooth (AOSP / OEM)",
         PackageNames.BLUETOOTH,
-        "向系统蓝牙公告手表实时电量与充电状态（蓝牙设置、状态栏与电量小部件）",
+        "Broadcast live watch battery & charging status to system Bluetooth (Bluetooth settings, status bar & battery widget)",
         false,
     ),
     ScopeEntry(
-        "系统蓝牙 (Google Mainline)",
+        "System Bluetooth (Google Mainline)",
         PackageNames.GOOGLE_BLUETOOTH,
-        "Pixel / GMS Mainline 机型的系统蓝牙电量公告服务",
+        "System Bluetooth battery broadcast service for Pixel / GMS Mainline devices",
         false,
     ),
 )
@@ -537,7 +537,7 @@ fun ScopeInfoSheet(
 
     WindowBottomSheet(
         show = show,
-        title = "LSPosed 作用域清单",
+        title = "LSPosed Scope List",
         onDismissRequest = onDismiss,
     ) {
         Column(
@@ -548,7 +548,7 @@ fun ScopeInfoSheet(
                 .padding(bottom = 20.dp),
         ) {
             Text(
-                text = "当前设备适用 ${visibleEntries.size} 个作用域（手表插件按已安装机型勾选其一即可）；启用模块或修改作用域后，请重启手机让 Hook 生效。",
+                text = "${visibleEntries.size} scope(s) apply to this device (check the watch plugin matching your model). Reboot your phone after enabling the module or changing scopes.",
                 style = type.cardSummary,
                 color = colors.inkSecondary,
             )
@@ -581,7 +581,7 @@ fun ScopeInfoSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             StatusPill(
-                                text = if (entry.required) "必需" else "扩展",
+                                text = if (entry.required) "Required" else "Optional",
                                 contentColor = if (entry.required) colors.onPrimaryContainer else colors.inkSecondary,
                                 containerColor = if (entry.required) colors.primaryContainer else colors.well,
                             )
@@ -610,7 +610,7 @@ fun ScopeInfoSheet(
                                 )
                                 when (pkgCompat.inLspScope) {
                                     true -> MicroBadge(
-                                        text = "已勾选作用域",
+                                        text = "In Scope",
                                         contentColor = colors.onSuccessContainer,
                                         containerColor = colors.successContainer,
                                     )
@@ -618,7 +618,7 @@ fun ScopeInfoSheet(
                                     false -> {
                                         if (pkgCompat.installed) {
                                             MicroBadge(
-                                                text = "未勾选作用域",
+                                                text = "Not in Scope",
                                                 contentColor = colors.onWarningContainer,
                                                 containerColor = colors.warningContainer,
                                             )
@@ -637,7 +637,7 @@ fun ScopeInfoSheet(
                         )
                     }
                     ActionChip(
-                        text = "复制",
+                        text = "Copy",
                         icon = MiuixIcons.Copy,
                         onClick = { onCopyPackage(entry.name, entry.pkg) },
                     )

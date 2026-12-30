@@ -7,11 +7,11 @@ import com.alfred.wearbridge.core.config.SyncConfig
  * `com.samsung.android.companionservice.service.MainBatteryCompanion`.
  */
 enum class WatchChargingState(val samsungCode: Int, val label: String) {
-    UNKNOWN(-1, "未知"),
-    CHARGING(2, "充电中"),
-    DISCHARGING(3, "未充电"),
-    PROTECTED_FULL(4, "充电保护已满"),
-    FULL(5, "已充满"),
+    UNKNOWN(-1, "Unknown"),
+    CHARGING(2, "Charging"),
+    DISCHARGING(3, "Not charging"),
+    PROTECTED_FULL(4, "Protected (Full)"),
+    FULL(5, "Fully charged"),
     ;
 
     val isPlugged: Boolean
@@ -34,10 +34,10 @@ enum class WatchChargingState(val samsungCode: Int, val label: String) {
  * `MainBatteryCompanion` (`CONNECTED_BT = 1`, `CONNECTED_CLOUD = 2`, `DISCONNECTED = 3`).
  */
 enum class WatchConnectionType(val samsungCode: Int, val label: String) {
-    UNKNOWN(-1, "未知"),
-    BLUETOOTH(1, "蓝牙已连接"),
-    CLOUD(2, "云端连接"),
-    DISCONNECTED(3, "已断开"),
+    UNKNOWN(-1, "Unknown"),
+    BLUETOOTH(1, "Bluetooth connected"),
+    CLOUD(2, "Cloud connected"),
+    DISCONNECTED(3, "Disconnected"),
     ;
 
     val isConnected: Boolean
@@ -263,16 +263,16 @@ object WatchTelemetryPolicy {
         )
     }
 
-    /** Formats a positive millisecond duration into concise Chinese text (e.g. "1 小时 25 分"). */
+    /** Formats a positive millisecond duration into concise English text (e.g. "1h 25m"). */
     fun formatRemainingDuration(durationMs: Int): String? {
         if (durationMs <= 0) return null
         val totalMinutes = (durationMs / 60_000).coerceAtLeast(1)
         val hours = totalMinutes / 60
         val minutes = totalMinutes % 60
         return when {
-            hours > 0 && minutes > 0 -> "$hours 小时 $minutes 分"
-            hours > 0 -> "$hours 小时"
-            else -> "$minutes 分钟"
+            hours > 0 && minutes > 0 -> "${hours}h ${minutes}m"
+            hours > 0 -> "${hours}h"
+            else -> "${minutes}m"
         }
     }
 
@@ -280,25 +280,25 @@ object WatchTelemetryPolicy {
         val level = state.batteryLevel.coerceIn(0, 100)
         val title = when {
             state.isProtectedFully || state.chargingState == WatchChargingState.PROTECTED_FULL ->
-                "手表充电保护已满 · $level%"
+                "Watch charging protection full · $level%"
             state.chargingState == WatchChargingState.FULL || level >= 100 ->
-                "手表已充满 · $level%"
-            else -> "手表正在充电 · $level%"
+                "Watch fully charged · $level%"
+            else -> "Watch charging · $level%"
         }
         val parts = ArrayList<String>(3)
         if (!state.isEffectivelyFull) {
             formatRemainingDuration(state.effectiveRemainingTimeMs)?.let { remaining ->
-                parts.add("预计续航/剩余 $remaining")
+                parts.add("Est. remaining $remaining")
             }
         }
         if (state.isPsm) {
-            parts.add("省电模式已开启")
+            parts.add("Power saving mode on")
         }
         if (state.connectionType == WatchConnectionType.CLOUD) {
-            parts.add("云端连接")
+            parts.add("Cloud connected")
         }
         val content = if (parts.isEmpty()) {
-            if (state.isEffectivelyFull) "可取下手表佩戴" else "Galaxy Watch 电量实时同步中"
+            if (state.isEffectivelyFull) "Ready to take off your watch" else "Syncing Galaxy Watch battery in real time"
         } else {
             parts.joinToString(" · ")
         }
@@ -308,24 +308,24 @@ object WatchTelemetryPolicy {
     fun buildFullChargeCopy(state: WatchTelemetryState): Pair<String, String> {
         val level = state.batteryLevel.coerceIn(0, 100)
         val title = if (state.isProtectedFully || state.chargingState == WatchChargingState.PROTECTED_FULL) {
-            "手表已达到充电保护上限（$level%）"
+            "Watch reached charging protection limit ($level%)"
         } else {
-            "手表已充满电（$level%）"
+            "Watch fully charged ($level%)"
         }
         val content = if (state.isPsm) {
-            "电量已充至 $level%，当前仍处于省电模式，可取下手表"
+            "Battery at $level% (power saving mode still on); ready to take off"
         } else {
-            "Galaxy Watch 电量已达 $level%，可以取下佩戴了"
+            "Galaxy Watch battery reached $level%; ready to wear"
         }
         return title to content
     }
 
     fun buildDisconnectCopy(state: WatchTelemetryState): Pair<String, String> {
-        val title = "手表蓝牙连接已断开"
+        val title = "Watch Bluetooth disconnected"
         val content = if (state.hasBatteryLevel) {
-            "Galaxy Watch 已与手机断开连接（断连前电量 ${state.batteryLevel}%）"
+            "Galaxy Watch disconnected from phone (last battery ${state.batteryLevel}%)"
         } else {
-            "Galaxy Watch 已与手机断开连接，请检查手表是否在身边"
+            "Galaxy Watch disconnected from phone; check if your watch is nearby"
         }
         return title to content
     }
@@ -337,7 +337,7 @@ object WatchTelemetryPolicy {
     fun buildHyperOsFocusPayload(state: WatchTelemetryState): String {
         val level = state.batteryLevel.coerceIn(0, 100)
         val (title, content) = buildChargingNotificationCopy(state)
-        val shortLabel = if (state.isEffectivelyFull) "满电 $level%" else "充电 $level%"
+        val shortLabel = if (state.isEffectivelyFull) "Full $level%" else "Charging $level%"
         val accentHex = if (state.isEffectivelyFull) "#FF2E7D32" else "#FF0D84FF"
         return buildString {
             append("{\"param_v2\":{")
@@ -364,7 +364,7 @@ object WatchTelemetryPolicy {
             append("\"bigIslandArea\":{")
             append("\"imageTextInfoLeft\":{\"textInfo\":{\"title\":\"").append(escapeJson("Galaxy Watch")).append("\"}},")
             append("\"sameWidthDigitInfo\":{\"digit\":\"").append(level).append("%\",\"content\":\"")
-                .append(escapeJson(if (state.isEffectivelyFull) "已满" else "充电中")).append("\"}")
+                .append(escapeJson(if (state.isEffectivelyFull) "Full" else "Charging")).append("\"}")
             append("}")
             append("}")
             append("}}")

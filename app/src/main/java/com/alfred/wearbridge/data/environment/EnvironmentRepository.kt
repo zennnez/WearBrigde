@@ -14,13 +14,13 @@ enum class CheckItem(
     val required: Boolean,
     val needsRoot: Boolean = false,
 ) {
-    ROOT("Root 权限", "用于授予权限、加入电池白名单、打开手表固件更新", true),
-    MODULE("LSPosed 模块", "在 LSPosed 中启用本模块并勾选手表插件作用域，然后重启手机", true),
-    PLUGIN("Galaxy Wearable 手表插件", "需要安装 Galaxy Wearable 并连接过手表", true),
-    DND_PLUGIN("手表插件 · 勿扰权限", "主链路：插件进程内直接切换勿扰，不受后台冻结影响", false, needsRoot = true),
-    DND_APP("本应用 · 勿扰权限", "备用链路：插件没有权限时由本应用切换勿扰", false),
-    BATTERY_PLUGIN("手表插件 · 电池白名单", "防止系统后台冻结插件导致同步延迟", false, needsRoot = true),
-    BATTERY_APP("本应用 · 电池优化白名单", "让备用链路和事件记录及时送达", false),
+    ROOT("Root Access", "Used to grant permissions, add to battery allowlist, and open watch firmware updates", true),
+    MODULE("LSPosed Module", "Enable this module in LSPosed, select the watch plugin scope, and reboot the phone", true),
+    PLUGIN("Galaxy Wearable Watch Plugin", "Requires Galaxy Wearable installed and paired with a watch", true),
+    DND_PLUGIN("Watch Plugin · DND Access", "Primary path: toggles DND directly inside the plugin process, unaffected by background freezing", false, needsRoot = true),
+    DND_APP("This App · DND Access", "Fallback path: toggles DND from this app when the plugin lacks permission", false),
+    BATTERY_PLUGIN("Watch Plugin · Battery Allowlist", "Prevents the system from freezing the plugin in the background and delaying sync", false, needsRoot = true),
+    BATTERY_APP("This App · Battery Optimization Allowlist", "Keeps fallback sync and event logging delivered promptly", false),
 }
 
 /** Snapshot of all 7 environment readiness checks plus detected runtime metadata. */

@@ -61,11 +61,11 @@ data class WatchApkInstallUiState(
 
 /** Grouping of the 21 bridged Samsung Health -> Mi Health data categories. */
 enum class HealthCategoryGroup(val title: String) {
-    CORE_VITALS("核心体征"),
-    WORKOUT_GPS("运动与轨迹"),
-    BODY_AND_BP("体成分与血压"),
-    RECOVERY_AND_TEMP("体温与恢复"),
-    SLEEP_AND_ALERTS("睡眠与告警"),
+    CORE_VITALS("Core Vitals"),
+    WORKOUT_GPS("Workouts & GPS"),
+    BODY_AND_BP("Body & BP"),
+    RECOVERY_AND_TEMP("Recovery & Temp"),
+    SLEEP_AND_ALERTS("Sleep & Alerts"),
 }
 
 /** Display metadata and live queue record count for a single bridged health category. */
@@ -81,27 +81,27 @@ data class HealthCategoryItem(
 
 /** Ordered catalog of all 21 bridged Samsung Health -> Mi Health categories. */
 val BridgedHealthCategoryCatalog: List<HealthCategoryItem> = listOf(
-    HealthCategoryItem(HealthCategory.HR, "心率", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.SPO2, "血氧", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.STRESS, "压力", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.STEPS, "步数", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.CALORIES, "热量", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.FLOORS, "爬楼", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.VALID_STAND, "站立", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.ACTIVE_STAGES, "活动阶段", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.MH_INTENSITY, "中高强度", HealthCategoryGroup.CORE_VITALS),
-    HealthCategoryItem(HealthCategory.WORKOUT, "运动报告 & GPS", HealthCategoryGroup.WORKOUT_GPS),
-    HealthCategoryItem(HealthCategory.WEIGHT, "体重 & BIA", HealthCategoryGroup.BODY_AND_BP),
-    HealthCategoryItem(HealthCategory.BLOOD_PRESSURE, "血压", HealthCategoryGroup.BODY_AND_BP),
-    HealthCategoryItem(HealthCategory.SKIN_TEMP, "皮肤温度", HealthCategoryGroup.RECOVERY_AND_TEMP),
-    HealthCategoryItem(HealthCategory.TEMP_TREND, "体温趋势", HealthCategoryGroup.RECOVERY_AND_TEMP),
-    HealthCategoryItem(HealthCategory.REST_HR, "静息心率", HealthCategoryGroup.RECOVERY_AND_TEMP),
-    HealthCategoryItem(HealthCategory.TRAINING_LOAD, "训练负荷", HealthCategoryGroup.RECOVERY_AND_TEMP),
+    HealthCategoryItem(HealthCategory.HR, "Heart Rate", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.SPO2, "SpO2", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.STRESS, "Stress", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.STEPS, "Steps", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.CALORIES, "Calories", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.FLOORS, "Floors", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.VALID_STAND, "Standing", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.ACTIVE_STAGES, "Active Stages", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.MH_INTENSITY, "Mod-High Intensity", HealthCategoryGroup.CORE_VITALS),
+    HealthCategoryItem(HealthCategory.WORKOUT, "Workouts & GPS", HealthCategoryGroup.WORKOUT_GPS),
+    HealthCategoryItem(HealthCategory.WEIGHT, "Weight & BIA", HealthCategoryGroup.BODY_AND_BP),
+    HealthCategoryItem(HealthCategory.BLOOD_PRESSURE, "Blood Pressure", HealthCategoryGroup.BODY_AND_BP),
+    HealthCategoryItem(HealthCategory.SKIN_TEMP, "Skin Temp", HealthCategoryGroup.RECOVERY_AND_TEMP),
+    HealthCategoryItem(HealthCategory.TEMP_TREND, "Temp Trend", HealthCategoryGroup.RECOVERY_AND_TEMP),
+    HealthCategoryItem(HealthCategory.REST_HR, "Resting HR", HealthCategoryGroup.RECOVERY_AND_TEMP),
+    HealthCategoryItem(HealthCategory.TRAINING_LOAD, "Training Load", HealthCategoryGroup.RECOVERY_AND_TEMP),
     HealthCategoryItem(HealthCategory.VO2_MAX, "VO2 Max", HealthCategoryGroup.RECOVERY_AND_TEMP),
-    HealthCategoryItem(HealthCategory.ENERGY_SCORE, "能量得分", HealthCategoryGroup.RECOVERY_AND_TEMP),
-    HealthCategoryItem(HealthCategory.SLEEP, "夜间睡眠", HealthCategoryGroup.SLEEP_AND_ALERTS),
-    HealthCategoryItem(HealthCategory.DAYTIME_SLEEP, "零星小睡", HealthCategoryGroup.SLEEP_AND_ALERTS),
-    HealthCategoryItem(HealthCategory.ABNORMAL_ALERT, "异常告警", HealthCategoryGroup.SLEEP_AND_ALERTS),
+    HealthCategoryItem(HealthCategory.ENERGY_SCORE, "Energy Score", HealthCategoryGroup.RECOVERY_AND_TEMP),
+    HealthCategoryItem(HealthCategory.SLEEP, "Night Sleep", HealthCategoryGroup.SLEEP_AND_ALERTS),
+    HealthCategoryItem(HealthCategory.DAYTIME_SLEEP, "Daytime Naps", HealthCategoryGroup.SLEEP_AND_ALERTS),
+    HealthCategoryItem(HealthCategory.ABNORMAL_ALERT, "Abnormal Alerts", HealthCategoryGroup.SLEEP_AND_ALERTS),
 )
 
 /** Live download / verification / watch-push lifecycle for the DirtyFrag watch plugin APK. */
@@ -136,7 +136,7 @@ sealed interface WatchPluginInstallPhase {
     data class Pushing(
         val tag: String,
         val transport: WatchApkTransport = WatchApkTransport.UNKNOWN,
-        val detail: String = "正在推送手表插件到手表…",
+        val detail: String = "Pushing watch plugin to watch…",
     ) : WatchPluginInstallPhase
 
     data class Pushed(
@@ -189,9 +189,9 @@ data class TaskFailure(
 
 /** Filter chips for the event timeline on the Dashboard screen. */
 enum class EventFilter(val label: String) {
-    ALL("全部"),
-    WATCH_TO_PHONE("手表 → 手机"),
-    PHONE_TO_WATCH("手机 → 手表"),
+    ALL("All"),
+    WATCH_TO_PHONE("Watch → Phone"),
+    PHONE_TO_WATCH("Phone → Watch"),
 }
 
 /**

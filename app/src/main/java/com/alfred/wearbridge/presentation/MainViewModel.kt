@@ -353,54 +353,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is AppUiAction.FixCheckItem -> fixCheckItem(action.item)
 
             AppUiAction.FixAllWithRoot -> runRootAction(
-                title = "一键授权",
-                successMessage = "已授予勿扰权限并加入电池白名单",
+                title = "One-Tap Grant",
+                successMessage = "Granted DND access and added to battery whitelist",
             ) { systemGateway.fixAllWithRoot() }
 
             AppUiAction.GrantDndAccess -> runRootAction(
-                title = "授予勿扰权限",
-                successMessage = "已授予本应用与手表插件勿扰权限",
+                title = "Grant DND Access",
+                successMessage = "Granted DND access to WearBridge and watch plugin",
             ) { systemGateway.grantDndAccess() }
 
             AppUiAction.ApplyBatteryWhitelist -> runRootAction(
-                title = "加入电池白名单",
-                successMessage = "已加入电池白名单并允许后台运行",
+                title = "Add to Battery Whitelist",
+                successMessage = "Added to battery whitelist and allowed background execution",
             ) { systemGateway.applyBatteryWhitelist() }
 
             AppUiAction.RestartPlugin -> runRootAction(
-                title = "重启手表插件",
-                successMessage = "插件已停止，正在打开 Galaxy Wearable 重新拉起",
+                title = "Restart Watch Plugin",
+                successMessage = "Plugin stopped; opening Galaxy Wearable to relaunch",
                 onSuccess = {
-                    emitIntent("未安装 Galaxy Wearable") { ctx -> systemGateway.openWearable(ctx) }
+                    emitIntent("Galaxy Wearable is not installed") { ctx -> systemGateway.openWearable(ctx) }
                 },
             ) { systemGateway.stopPlugin() }
 
             AppUiAction.OpenWatchFirmwareUpdate -> runRootAction(
-                title = "打开固件更新",
-                successMessage = "已打开手表固件更新页",
+                title = "Open Firmware Update",
+                successMessage = "Opened watch firmware update page",
             ) { systemGateway.openWatchSoftwareUpdate() }
 
             AppUiAction.OpenLsposedManager -> runRootAction(
-                title = "打开 LSPosed 管理器",
-                successMessage = "已打开 LSPosed 管理器",
+                title = "Open LSPosed Manager",
+                successMessage = "Opened LSPosed Manager",
             ) { systemGateway.openLsposedManager() }
 
             AppUiAction.RepairSpayDatabase -> runRootAction(
-                title = "初始化三星智能卡数据库",
-                successMessage = "已初始化，重新打开三星智能卡即可",
+                title = "Initialize Samsung Pay Database",
+                successMessage = "Initialized; reopen Samsung Pay to apply",
             ) { systemGateway.initGearDatabase() }
 
-            AppUiAction.OpenDndSettings -> emitIntent("无法打开系统勿扰权限设置") { ctx ->
+            AppUiAction.OpenDndSettings -> emitIntent("Unable to open DND access settings") { ctx ->
                 systemGateway.openDndAccessSettings(ctx)
             }
 
-            AppUiAction.RequestBatteryWhitelistApp -> emitIntent("无法打开电池优化设置") { ctx ->
+            AppUiAction.RequestBatteryWhitelistApp -> emitIntent("Unable to open battery optimization settings") { ctx ->
                 systemGateway.requestIgnoreBatteryOptimizations(ctx)
             }
 
             is AppUiAction.OpenBatteryConfig -> launchSettingsPreferRoot(
                 hasRootRoute = systemGateway.hasRootBatteryConfigRoute(action.packageName, action.label),
-                fallbackMessage = "无法打开应用省电设置",
+                fallbackMessage = "Unable to open app battery settings",
                 rootLauncher = { systemGateway.openBatteryConfigViaRoot(action.packageName, action.label) },
             ) { ctx ->
                 systemGateway.openBatteryConfig(ctx, action.packageName, action.label)
@@ -408,7 +408,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             AppUiAction.OpenAutostart -> launchSettingsPreferRoot(
                 hasRootRoute = systemGateway.hasRootAutostartRoute(),
-                fallbackMessage = "无法打开后台与自启动设置",
+                fallbackMessage = "Unable to open background & autostart settings",
                 rootLauncher = { systemGateway.openAutostartViaRoot() },
             ) { ctx ->
                 systemGateway.openAutostart(ctx)
@@ -416,25 +416,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             AppUiAction.OpenAssociateStart -> launchSettingsPreferRoot(
                 hasRootRoute = systemGateway.hasRootAssociateStartRoute(),
-                fallbackMessage = "无法打开关联启动设置",
+                fallbackMessage = "Unable to open associated startup settings",
                 rootLauncher = { systemGateway.openAssociateStartViaRoot() },
             ) { ctx ->
                 systemGateway.openAssociateStart(ctx)
             }
 
-            AppUiAction.OpenWearable -> emitIntent("未安装 Galaxy Wearable") { ctx ->
+            AppUiAction.OpenWearable -> emitIntent("Galaxy Wearable is not installed") { ctx ->
                 systemGateway.openWearable(ctx)
             }
 
-            is AppUiAction.OpenStore -> emitIntent("无法打开应用商店") { ctx ->
+            is AppUiAction.OpenStore -> emitIntent("Unable to open app store") { ctx ->
                 systemGateway.openStore(ctx, action.packageName)
             }
 
-            is AppUiAction.OpenAppInfo -> emitIntent("无法打开应用详情") { ctx ->
+            is AppUiAction.OpenAppInfo -> emitIntent("Unable to open app info") { ctx ->
                 systemGateway.openAppDetails(ctx, action.packageName)
             }
 
-            is AppUiAction.OpenUrl -> emitIntent("没有可用的浏览器") { ctx ->
+            is AppUiAction.OpenUrl -> emitIntent("No browser app available") { ctx ->
                 systemGateway.openUrl(ctx, action.url)
             }
 
@@ -549,15 +549,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val trimmed = action.dir.trim()
                 if (trimmed.isEmpty()) {
                     updateSyncConfig { it.copy(voiceRecorderExportDir = "") }
-                    emitMessage("已恢复默认录音归档目录")
+                    emitMessage("Restored default recording archive directory")
                 } else {
                     val error = VoiceRecorderPathPolicy.validateCustomTargetDir(trimmed)
                     if (error != null) {
-                        emitMessage("目录无效：$error", isError = true)
+                        emitMessage("Invalid directory: $error", isError = true)
                     } else {
                         val normalized = VoiceRecorderPathPolicy.normalizeCustomTargetDir(trimmed)
                         updateSyncConfig { it.copy(voiceRecorderExportDir = normalized) }
-                        emitMessage("录音归档目录已更新")
+                        emitMessage("Recording archive directory updated")
                     }
                 }
             }
@@ -610,11 +610,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             AppUiAction.SyncAlarmsNow -> {
                 if (!configRepository.currentSyncConfig().alarmSync) {
-                    emitMessage("请先开启「闹钟同步」开关", isError = true)
+                    emitMessage("Please enable \"Alarm Sync\" first", isError = true)
                 } else {
                     val sent = BridgeEmitter.requestAlarmSyncNow(appContext)
                     emitMessage(
-                        if (sent) "已向手表插件发送全量闹钟同步请求" else "发送闹钟同步请求失败",
+                        if (sent) "Requested full alarm sync from watch plugin" else "Failed to send alarm sync request",
                         isError = !sent,
                     )
                 }
@@ -623,7 +623,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is AppUiAction.SimulateWatchSleep -> {
                 BridgeEmitter.sendSleepState(appContext, action.sleeping)
                 emitMessage(
-                    if (action.sleeping) "已发送模拟睡眠信号（备用链路）" else "已发送模拟醒来信号（备用链路）",
+                    if (action.sleeping) "Sent simulated sleep signal (fallback)" else "Sent simulated wake signal (fallback)",
                 )
             }
 
@@ -649,12 +649,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             AppUiAction.ClearEventLogs -> {
                 eventLogStore.clear()
-                emitMessage("已清空应用日志")
+                emitMessage("App logs cleared")
             }
 
             AppUiAction.ClearSyncStats -> {
                 syncStatusStore.clearRecords()
-                emitMessage("已重置同步统计")
+                emitMessage("Sync statistics reset")
             }
 
             is AppUiAction.CopyText -> {
@@ -675,29 +675,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         when (item) {
             CheckItem.ROOT -> refreshEnvironment()
             CheckItem.MODULE -> runRootAction(
-                title = "打开 LSPosed",
-                successMessage = "请启用模块并勾选作用域，然后重启手机",
+                title = "Open LSPosed",
+                successMessage = "Enable the module, check its scopes, then reboot your phone",
             ) { systemGateway.openLsposedManager() }
 
-            CheckItem.PLUGIN -> emitIntent("无法打开应用商店") { ctx ->
+            CheckItem.PLUGIN -> emitIntent("Unable to open app store") { ctx ->
                 systemGateway.openStore(ctx, PackageNames.WEARABLE)
             }
 
             CheckItem.DND_PLUGIN -> runRootAction(
-                title = "授予插件勿扰权限",
-                successMessage = "已授予勿扰权限",
+                title = "Grant Plugin DND Access",
+                successMessage = "DND access granted",
             ) { systemGateway.grantDndAccess() }
 
-            CheckItem.DND_APP -> emitIntent("无法打开系统勿扰权限设置") { ctx ->
+            CheckItem.DND_APP -> emitIntent("Unable to open DND access settings") { ctx ->
                 systemGateway.openDndAccessSettings(ctx)
             }
 
             CheckItem.BATTERY_PLUGIN -> runRootAction(
-                title = "加入电池白名单",
-                successMessage = "已加入电池白名单",
+                title = "Add to Battery Whitelist",
+                successMessage = "Added to battery whitelist",
             ) { systemGateway.applyBatteryWhitelist() }
 
-            CheckItem.BATTERY_APP -> emitIntent("无法打开电池优化设置") { ctx ->
+            CheckItem.BATTERY_APP -> emitIntent("Unable to open battery optimization settings") { ctx ->
                 systemGateway.requestIgnoreBatteryOptimizations(ctx)
             }
         }
@@ -727,7 +727,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun runWifiSyncNow() {
         if (_wifiSyncing.value) return
         if (!configRepository.currentSyncConfig().wifiConfigSyncEnabled) {
-            emitMessage("请先开启「Wi-Fi 密码同步」开关", isError = true)
+            emitMessage("Please enable \"Wi-Fi Password Sync\" first", isError = true)
             return
         }
         _wifiSyncing.value = true
@@ -753,7 +753,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             when (result) {
                 is WatchApkStageResult.Ready -> {
                     _stagedWatchApk.value = result.apk
-                    emitMessage("已解析安装包：${result.apk.labelOrPackage}")
+                    emitMessage("Parsed APK: ${result.apk.labelOrPackage}")
                 }
                 is WatchApkStageResult.Invalid -> {
                     emitMessage(result.reason, isError = true)
@@ -778,7 +778,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 appName = null,
                 packageName = null,
                 fileName = null,
-                detail = "已取消等待，可重新选择并推送",
+                detail = "Cancelled waiting; you can select and push again",
             )
         }
     }
@@ -786,7 +786,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun pushSelectedWatchApk() {
         val staged = _stagedWatchApk.value
         if (staged == null) {
-            emitMessage("请先选择一个本地 .apk 安装包", isError = true)
+            emitMessage("Please select a local .apk file first", isError = true)
             return
         }
         if (_stagingWatchApk.value || watchApkRepository.currentStatus().stage == WatchApkPushStage.SENDING) {
@@ -836,7 +836,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val current = watchApkRepository.currentStatus()
             val samePush = pushId == null || watchApkRepository.currentPushId() == pushId
             if (current.stage == WatchApkPushStage.SENDING && samePush && current.lastAtMs >= dispatchedAt) {
-                val msg = "等待手表插件传输回传超时：请确认手表在线且在附近后重试"
+                val msg = "Timed out waiting for watch plugin transfer confirmation; ensure watch is online and nearby, then retry"
                 watchApkRepository.recordPluginResult(
                     stage = WatchApkPushStage.FAILED,
                     success = false,
@@ -948,12 +948,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (_environment.value.report[CheckItem.ROOT] == true) {
                     runKeepAliveApply(trigger = "enable")
                 } else {
-                    emitMessage("已开启 Root 进程保活，授予 Root 权限后将自动加固")
+                    emitMessage("Root keep-alive enabled; will harden automatically once Root is granted")
                 }
             }
 
             prev.enabled && !next.enabled -> {
-                emitMessage("已停用 Root 进程保活定时守护")
+                emitMessage("Root keep-alive scheduled guard disabled")
             }
 
             prev.includeExtendedApps != next.includeExtendedApps &&
@@ -965,7 +965,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runKeepAliveApply(trigger: String) {
         if (_busyTask.value != null) return
-        val title = "Root 进程保活"
+        val title = "Root Keep-Alive"
         _busyTask.value = title
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -987,7 +987,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runKeepAliveRestoreDefaults() {
         if (_busyTask.value != null) return
-        val title = "恢复系统默认策略"
+        val title = "Restore System Defaults"
         _busyTask.value = title
         viewModelScope.launch {
             keepAliveScheduler.cancelAll()
@@ -1019,7 +1019,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runHealthSyncNow() {
         if (_busyTask.value != null) return
-        _busyTask.value = "静默同步健康数据..."
+        _busyTask.value = "Silent Health Sync..."
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 healthBridgeRepository.runSilentSync(
@@ -1031,7 +1031,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (result.ok) {
                 emitMessage(result.summary)
             } else {
-                _failureDialog.value = TaskFailure("静默同步健康数据", result.detail)
+                _failureDialog.value = TaskFailure("Silent Health Sync", result.detail)
             }
             refreshHealthSummary()
         }
@@ -1039,7 +1039,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runHealthDump() {
         if (_busyTask.value != null) return
-        val title = "导出手表健康数据"
+        val title = "Export Watch Health Data"
         _busyTask.value = title
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { healthBridgeRepository.requestDump(fullDump = true) }
@@ -1055,7 +1055,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runHealthPush() {
         if (_busyTask.value != null) return
-        val title = "写入小米运动健康"
+        val title = "Write to Mi Fitness"
         _busyTask.value = title
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { healthBridgeRepository.pushToMiHealth() }
@@ -1071,7 +1071,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runRootAction(
         title: String,
-        successMessage: String = "$title：完成",
+        successMessage: String = "$title: Done",
         onSuccess: () -> Unit = {},
         operation: () -> ShellResult,
     ) {
@@ -1124,7 +1124,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 channel = channel,
                 isChecking = true,
-                statusMessage = if (manual) "正在检查${channel.label}更新…" else it.statusMessage,
+                statusMessage = if (manual) "Checking ${channel.label} updates…" else it.statusMessage,
             )
         }
         updateCheckJob = viewModelScope.launch {
@@ -1156,8 +1156,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         download = nextDownload,
                     )
                     if (manual) {
-                        val badge = if (info.isPrerelease) "测试版 " else ""
-                        emitMessage("发现新版本 ${badge}${info.tag}")
+                        val badge = if (info.isPrerelease) "Beta " else ""
+                        emitMessage("New version available: ${badge}${info.tag}")
                     }
                 }
 
@@ -1168,15 +1168,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             channel = channel,
                             isChecking = false,
                             available = null,
-                            statusMessage = "${channel.label}已是最新版本",
+                            statusMessage = "${channel.label} is up to date",
                             download = UpdateDownloadState.Idle,
                         )
                     }
-                    if (manual) emitMessage("${channel.label}已是最新版本 ${BuildConfig.VERSION_NAME}")
+                    if (manual) emitMessage("${channel.label} is up to date (${BuildConfig.VERSION_NAME})")
                 }
 
                 is UpdateCheckResult.Failed -> {
-                    val statusText = "检查失败：${result.message}"
+                    val statusText = "Check failed: ${result.message}"
                     _update.update {
                         it.copy(
                             channel = channel,
@@ -1317,7 +1317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _update.update {
                         it.copy(download = UpdateDownloadState.Failed(info.tag, result.message))
                     }
-                    emitMessage("下载失败：${result.message}", isError = true)
+                    emitMessage("Download failed: ${result.message}", isError = true)
                 }
             }
         }
@@ -1331,7 +1331,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val wasDownloading = _update.value.download is UpdateDownloadState.Downloading
         if (wasDownloading) {
             _update.update { it.copy(download = UpdateDownloadState.Idle) }
-            if (!silent) emitMessage("已取消下载更新")
+            if (!silent) emitMessage("Update download cancelled")
         }
     }
 
@@ -1340,9 +1340,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val file = File(ready.filePath)
         if (!file.isFile) {
             _update.update {
-                it.copy(download = UpdateDownloadState.Failed(ready.tag, "安装包已被清理，请重新下载"))
+                it.copy(download = UpdateDownloadState.Failed(ready.tag, "Package was cleaned up, please redownload"))
             }
-            emitMessage("安装包不存在，请重新下载", isError = true)
+            emitMessage("Package not found, please redownload", isError = true)
             return
         }
         launchInstallOrRequestPermission(file, ready.tag)
@@ -1359,8 +1359,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     state
                 }
             }
-            emitMessage("请允许 WearBridge 安装未知应用，授权后返回即可安装")
-            emitIntent("无法打开「安装未知应用」权限设置") { ctx ->
+            emitMessage("Allow WearBridge to install unknown apps, then return to install")
+            emitIntent("Unable to open \"Install unknown apps\" settings") { ctx ->
                 updateInstaller.openUnknownSourcesSettings(ctx)
             }
             return
@@ -1374,7 +1374,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 state
             }
         }
-        emitIntent("无法拉起系统安装器") { ctx ->
+        emitIntent("Unable to launch system installer") { ctx ->
             updateInstaller.launchInstaller(ctx, file)
         }
     }
@@ -1397,7 +1397,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (canInstall) {
                 val file = File(ready.filePath)
                 if (file.isFile) {
-                    emitIntent("无法拉起系统安装器") { ctx ->
+                    emitIntent("Unable to launch system installer") { ctx ->
                         updateInstaller.launchInstaller(ctx, file)
                     }
                 }
@@ -1415,10 +1415,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val upToDate = outcomes.values.count { it is PackageScanOutcome.UpToDate }
             val failed = outcomes.values.count { it is PackageScanOutcome.Failed }
             val msg = when {
-                failed > 0 -> "兼容性扫描完成：更新 $scanned 项，缓存命中 $upToDate 项，$failed 项失败"
-                scanned > 0 -> "兼容性扫描完成：已扫描 $scanned 个目标应用"
-                upToDate > 0 -> "全部 $upToDate 个已安装应用缓存均为最新"
-                else -> "未检测到已安装的作用域目标应用"
+                failed > 0 -> "Compatibility scan done: $scanned updated, $upToDate cached, $failed failed"
+                scanned > 0 -> "Compatibility scan done: scanned $scanned target app(s)"
+                upToDate > 0 -> "All $upToDate installed app(s) are up to date"
+                else -> "No installed target scope apps detected"
             }
             emitMessage(msg, isError = failed > 0)
         }
@@ -1431,10 +1431,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 compatScanOrchestrator.scanPackage(packageName, force = force)
             }
             when (outcome) {
-                is PackageScanOutcome.Scanned -> emitMessage("已重新扫描 $label")
-                is PackageScanOutcome.UpToDate -> emitMessage("$label 缓存已是最新")
-                PackageScanOutcome.NotInstalled -> emitMessage("$label 未安装", isError = true)
-                is PackageScanOutcome.Failed -> emitMessage("扫描 $label 失败：${outcome.error}", isError = true)
+                is PackageScanOutcome.Scanned -> emitMessage("Rescanned $label")
+                is PackageScanOutcome.UpToDate -> emitMessage("$label cache is already up to date")
+                PackageScanOutcome.NotInstalled -> emitMessage("$label is not installed", isError = true)
+                is PackageScanOutcome.Failed -> emitMessage("Failed to scan $label: ${outcome.error}", isError = true)
             }
         }
     }
@@ -1444,7 +1444,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val nextGen = withContext(Dispatchers.IO) {
                 compatRepository.resetCircuitBreaker(packageName, unitId)
             }
-            emitMessage("已重置 $unitId 熔断状态（代次 #$nextGen），重启目标应用后重新生效")
+            emitMessage("Reset circuit breaker for $unitId (gen #$nextGen); restart target app to take effect")
         }
     }
 
@@ -1454,11 +1454,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 compatRepository.setUnitOverride(packageName, unitId, override)
             }
             val desc = when (override) {
-                UnitOverride.FORCE_DISABLE -> "已强制禁用 $unitId"
-                UnitOverride.FORCE_ENABLE -> "已为 $unitId 开启安全探测覆盖"
-                null -> "已恢复 $unitId 自动兼容性策略"
+                UnitOverride.FORCE_DISABLE -> "Force-disabled $unitId"
+                UnitOverride.FORCE_ENABLE -> "Enabled safe probe override for $unitId"
+                null -> "Restored auto compatibility policy for $unitId"
             }
-            emitMessage("$desc，重启目标应用后生效")
+            emitMessage("$desc; restart target app to take effect")
         }
     }
 
@@ -1466,7 +1466,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val label = TargetPackageLabels.displayName(packageName)
         val service = RemoteConfigPublisher.currentService()
         if (service == null) {
-            emitMessage("LSPosed 服务未绑定，请打开 LSPosed 管理器手动勾选 $label", isError = true)
+            emitMessage("LSPosed service not bound; open LSPosed Manager and check $label manually", isError = true)
             return
         }
         try {
@@ -1477,25 +1477,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         viewModelScope.launch(Dispatchers.IO) {
                             compatScanOrchestrator.refreshLspScope()
                         }
-                        emitMessage("已将 $label 加入 LSPosed 作用域，重启目标应用生效")
+                        emitMessage("Added $label to LSPosed scope; restart target app to apply")
                     }
 
                     override fun onScopeRequestFailed(message: String) {
-                        val detail = message.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()
-                        emitMessage("请求 $label 作用域未通过$detail", isError = true)
+                        val detail = message.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+                        emitMessage("Scope request for $label denied$detail", isError = true)
                     }
                 },
             )
         } catch (t: Throwable) {
-            emitMessage("无法请求作用域：${t.message ?: t.javaClass.simpleName}", isError = true)
+            emitMessage("Unable to request scope: ${t.message ?: t.javaClass.simpleName}", isError = true)
         }
     }
 
     private fun restartTargetPackage(packageName: String) {
         val label = TargetPackageLabels.displayName(packageName)
         runRootAction(
-            title = "重启 $label",
-            successMessage = "已停止 $label，下次拉起时将重新加载 Hook",
+            title = "Restart $label",
+            successMessage = "Stopped $label; hooks will reload on next launch",
         ) { systemGateway.stopPackage(packageName) }
     }
 
@@ -1534,11 +1534,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     AppUiEffect.ShareFile(
                         uri = uri,
                         mimeType = "application/json",
-                        title = "导出诊断报告 ($fileName)",
+                        title = "Export Diagnostics ($fileName)",
                     ),
                 )
             }.onFailure { err ->
-                emitMessage("导出诊断报告失败：${err.message ?: err.javaClass.simpleName}", isError = true)
+                emitMessage("Failed to export diagnostics: ${err.message ?: err.javaClass.simpleName}", isError = true)
             }
         }
     }
@@ -1554,7 +1554,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     adaptationState = _adaptationState.value,
                 )
             }
-            val label = packageName?.let { "${TargetPackageLabels.displayName(it)} 诊断摘要" } ?: "兼容性诊断摘要"
+            val label = packageName?.let { "${TargetPackageLabels.displayName(it)} Diagnostics Summary" } ?: "Compatibility Diagnostics Summary"
             _effects.tryEmit(AppUiEffect.CopyToClipboard(label = label, text = bundle.markdownSummary))
         }
     }
@@ -1602,7 +1602,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 installPhase = WatchPluginInstallPhase.Pushing(
                                     tag = activePush.tag,
                                     transport = status.lastTransport,
-                                    detail = status.lastMessage.ifBlank { "正在向手表推送手表插件 ${activePush.tag}…" },
+                                    detail = status.lastMessage.ifBlank { "Pushing watch plugin ${activePush.tag} to watch…" },
                                 ),
                             )
                         }
@@ -1614,7 +1614,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             watchPluginUpdateRepository.recordPushedVersion(activePush.version)
                             val known = watchPluginUpdateRepository.knownVersion()
                             val detail = status.lastMessage.ifBlank {
-                                "手表插件 ${activePush.tag} 已推送至手表，请在手表屏幕点击「安装」确认"
+                                "Watch plugin ${activePush.tag} pushed to watch; tap \"Install\" on your watch to confirm"
                             }
                             _watchPluginUpdate.update { current ->
                                 val latest = current.latestRelease
@@ -1648,7 +1648,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
                     WatchApkPushStage.FAILED -> {
                         activeWatchPluginPush = null
-                        val reason = status.lastMessage.ifBlank { "推送手表插件到手表失败" }
+                        val reason = status.lastMessage.ifBlank { "Failed to push watch plugin to watch" }
                         _watchPluginUpdate.update { current ->
                             current.copy(
                                 installPhase = WatchPluginInstallPhase.Failed(
@@ -1685,7 +1685,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _watchPluginUpdate.update {
             it.copy(
                 isChecking = true,
-                statusMessage = if (manual) "正在检测手表插件更新…" else it.statusMessage,
+                statusMessage = if (manual) "Checking watch plugin updates…" else it.statusMessage,
             )
         }
         watchPluginCheckJob = viewModelScope.launch {
@@ -1733,7 +1733,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 WatchPluginUpdateCheckResult.NoReleaseFound -> {
-                    val msg = "手表插件仓库暂无已发布版本"
+                    val msg = "No releases found in watch plugin repository"
                     _watchPluginUpdate.update {
                         it.copy(
                             isChecking = false,
@@ -1748,7 +1748,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 is WatchPluginUpdateCheckResult.Failed -> {
-                    val msg = "手表插件检测失败：${result.message}"
+                    val msg = "Watch plugin check failed: ${result.message}"
                     _watchPluginUpdate.update {
                         it.copy(
                             isChecking = false,
@@ -1780,7 +1780,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun installWatchPluginUpdate(forceRedownload: Boolean) {
         if (watchApkRepository.currentStatus().stage == WatchApkPushStage.SENDING) {
-            emitMessage("当前正在向手表推送安装包，请等待完成", isError = true)
+            emitMessage("An APK is currently being pushed to the watch; please wait", isError = true)
             return
         }
         val currentPhase = _watchPluginUpdate.value.installPhase
@@ -1800,7 +1800,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         watchPluginInstallJob = viewModelScope.launch {
             val info = _watchPluginUpdate.value.latestRelease ?: run {
                 _watchPluginUpdate.update {
-                    it.copy(isChecking = true, statusMessage = "正在获取手表插件最新版本…")
+                    it.copy(isChecking = true, statusMessage = "Fetching latest watch plugin version…")
                 }
                 val checked = withContext(Dispatchers.IO) {
                     watchPluginUpdateRepository.check(channel = _update.value.channel)
@@ -1829,7 +1829,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
 
                     WatchPluginUpdateCheckResult.NoReleaseFound -> {
-                        val msg = "手表插件仓库暂无可安装版本"
+                        val msg = "No installable release found in watch plugin repository"
                         _watchPluginUpdate.update {
                             it.copy(isChecking = false, hasChecked = true, statusMessage = msg)
                         }
@@ -1838,7 +1838,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
 
                     is WatchPluginUpdateCheckResult.Failed -> {
-                        val msg = "获取手表插件版本失败：${checked.message}"
+                        val msg = "Failed to fetch watch plugin version: ${checked.message}"
                         _watchPluginUpdate.update {
                             it.copy(isChecking = false, hasChecked = true, statusMessage = msg)
                         }
@@ -1941,7 +1941,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             ),
                         )
                     }
-                    emitMessage("手表插件下载失败：${downloadResult.message}", isError = true)
+                    emitMessage("Watch plugin download failed: ${downloadResult.message}", isError = true)
                 }
             }
         }
@@ -1973,7 +1973,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         if (staged.packageName != PackageNames.MODULE) {
-            val reason = "手表插件应用标识不匹配（${staged.packageName}）"
+            val reason = "Watch plugin package ID mismatch (${staged.packageName})"
             withContext(Dispatchers.IO) { apkFile.delete() }
             _watchPluginUpdate.update {
                 it.copy(
@@ -2003,7 +2003,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         WatchApkTransport.BLUETOOTH
                     },
-                    detail = "正在向手表插件下发 ${info.tag}…",
+                    detail = "Sending ${info.tag} to watch plugin…",
                 ),
             )
         }
@@ -2035,7 +2035,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val wasDownloading = _watchPluginUpdate.value.installPhase is WatchPluginInstallPhase.Downloading
         if (wasDownloading) {
             _watchPluginUpdate.update { it.copy(installPhase = WatchPluginInstallPhase.Idle) }
-            if (!silent) emitMessage("已取消下载手表插件")
+            if (!silent) emitMessage("Watch plugin download cancelled")
         }
     }
 
@@ -2045,16 +2045,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         hasUpdate: Boolean,
     ): String = when {
         installedVersion == null -> {
-            val badge = if (latest.isPrerelease) "测试版 " else ""
-            "最新版本 ${badge}${latest.tag}，可直接下载并安装到手表"
+            val badge = if (latest.isPrerelease) "Beta " else ""
+            "Latest ${badge}${latest.tag}; ready to download and install on watch"
         }
 
         hasUpdate -> {
-            val badge = if (latest.isPrerelease) "测试版 " else ""
-            "发现手表插件更新 ${badge}${latest.tag}（当前 v$installedVersion）"
+            val badge = if (latest.isPrerelease) "Beta " else ""
+            "Watch plugin update available: ${badge}${latest.tag} (current v$installedVersion)"
         }
 
-        else -> "手表插件已是最新版本（v$installedVersion）"
+        else -> "Watch plugin is up to date (v$installedVersion)"
     }
 
     private fun emitMessage(message: String, isError: Boolean = false) {

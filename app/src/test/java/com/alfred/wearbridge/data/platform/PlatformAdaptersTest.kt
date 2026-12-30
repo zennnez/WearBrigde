@@ -79,14 +79,14 @@ class PlatformAdaptersTest {
             ),
         )
 
-        val batteryCmds = colorOs.buildRootBatteryConfigCommands(PackageNames.SHEALTH, "三星'健康")
+        val batteryCmds = colorOs.buildRootBatteryConfigCommands(PackageNames.SHEALTH, "Samsung'Health")
         assertTrue(batteryCmds.isNotEmpty())
         assertEquals(
             "am start --user 0 -n com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
                 "--es pkgName com.sec.android.app.shealth " +
                 "--es packageName com.sec.android.app.shealth " +
                 "--es package_name com.sec.android.app.shealth " +
-                "--es title '三星'\"'\"'健康' " +
+                "--es title 'Samsung'\"'\"'Health' " +
                 "--es drainType 'APP'",
             batteryCmds.first(),
         )
@@ -110,8 +110,8 @@ class PlatformAdaptersTest {
         )
 
         assertEquals(
-            "'三星'\"'\"'健康 1 2'",
-            RomPowerAdapter.shellSingleQuote("三星'健康\u0000\n1\t2"),
+            "'Samsung'\"'\"'Health 1 2'",
+            RomPowerAdapter.shellSingleQuote("Samsung'Health\u0000\n1\t2"),
         )
 
         assertTrue(
@@ -189,7 +189,7 @@ class PlatformAdaptersTest {
             val timeoutShell = object : ShellExecutor {
                 override fun exec(vararg commands: String, timeoutSec: Long): ShellResult {
                     executed += commands.single()
-                    return ShellResult(-2, "执行超时（8s）")
+                    return ShellResult(-2, "Execution timed out (8s)")
                 }
             }
             assertFalse(

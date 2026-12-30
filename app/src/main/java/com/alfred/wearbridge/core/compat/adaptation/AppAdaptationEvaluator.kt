@@ -154,10 +154,10 @@ object AppAdaptationEvaluator {
                         detectedVariantLabel = matchedVariant.displayLabel,
                         versionMatchStatus = VersionRangeMatchStatus.UNSPECIFIED,
                         state = AppAdaptationState.UNSUPPORTED_VARIANT,
-                        layer1Summary = "检测到 ${matchedVariant.displayLabel}（非适配发行版）",
-                        layer2Summary = "已跳过 DexKit 扫描",
-                        layer3Summary = "当前已勾选 LSPosed 作用域，建议取消勾选",
-                        reason = matchedVariant.variantHint ?: "检测到非适配发行版，已自动跳过，建议在 LSPosed 取消勾选",
+                        layer1Summary = "Detected ${matchedVariant.displayLabel} (unsupported release variant)",
+                        layer2Summary = "DexKit scan skipped",
+                        layer3Summary = "Currently enabled in LSPosed scope; unchecking recommended",
+                        reason = matchedVariant.variantHint ?: "Detected unsupported release variant, automatically skipped; unchecking in LSPosed is recommended",
                         remediationActions = listOf(RemediationAction.REMOVE_LSP_SCOPE),
                         hiddenOnCurrentDevice = false,
                     )
@@ -168,10 +168,10 @@ object AppAdaptationEvaluator {
                 spec = spec,
                 installed = false,
                 state = AppAdaptationState.NOT_APPLICABLE_ROM,
-                layer1Summary = "仅小米 MIUI / HyperOS 系统适用",
-                layer2Summary = "不适用",
-                layer3Summary = "无需配置",
-                reason = "当前系统（${input.deviceProfile.displayLabel}）不适用此小米专属项",
+                layer1Summary = "Xiaomi MIUI / HyperOS only",
+                layer2Summary = "Not applicable",
+                layer3Summary = "No configuration needed",
+                reason = "This Xiaomi-exclusive item is not applicable on ${input.deviceProfile.displayLabel}",
                 hiddenOnCurrentDevice = true,
             )
         }
@@ -185,9 +185,9 @@ object AppAdaptationEvaluator {
                     spec = spec,
                     installed = false,
                     state = AppAdaptationState.NOT_INSTALLED_SIBLING,
-                    layer1Summary = "同系列已有其他已安装软件满足需求",
-                    layer2Summary = "无需扫描",
-                    layer3Summary = "无需配置",
+                    layer1Summary = "Satisfied by another installed app in the same family",
+                    layer2Summary = "No scan needed",
+                    layer3Summary = "No configuration needed",
                     hiddenOnCurrentDevice = false,
                 )
             }
@@ -199,10 +199,10 @@ object AppAdaptationEvaluator {
                     spec = spec,
                     installed = false,
                     state = AppAdaptationState.NOT_INSTALLED_REQUIRED,
-                    layer1Summary = "未安装（必需软件）",
-                    layer2Summary = if (spec.requiresLsposedScope) "安装后自动扫描" else "无需字节码扫描",
-                    layer3Summary = if (spec.requiresLsposedScope) "安装后需勾选 LSPosed 作用域" else "无需作用域",
-                    reason = "缺少必需软件：${spec.displayName}",
+                    layer1Summary = "Not installed (required)",
+                    layer2Summary = if (spec.requiresLsposedScope) "Auto-scans after installation" else "No bytecode scan needed",
+                    layer3Summary = if (spec.requiresLsposedScope) "Enable in LSPosed scope after installation" else "No scope needed",
+                    reason = "Missing required app: ${spec.displayName}",
                     remediationActions = listOf(RemediationAction.INSTALL_APP, RemediationAction.OPEN_STORE),
                     hiddenOnCurrentDevice = false,
                 )
@@ -212,9 +212,9 @@ object AppAdaptationEvaluator {
                     spec = spec,
                     installed = false,
                     state = AppAdaptationState.NOT_INSTALLED_OPTIONAL,
-                    layer1Summary = "未安装（按需可选）",
-                    layer2Summary = "未安装",
-                    layer3Summary = "未安装",
+                    layer1Summary = "Not installed (optional)",
+                    layer2Summary = "Not installed",
+                    layer3Summary = "Not installed",
                     remediationActions = listOf(RemediationAction.OPEN_STORE),
                     hiddenOnCurrentDevice = hideMiHealthOnNonXiaomi,
                 )
@@ -230,9 +230,9 @@ object AppAdaptationEvaluator {
                 emptyList()
             }
             val l3 = if (spec.requiresLsposedScope && input.runtimeFact.inLspScope == true) {
-                "已在 LSPosed 勾选，建议取消勾选"
+                "Enabled in LSPosed; unchecking recommended"
             } else {
-                "已自动跳过 Hook"
+                "Hooks automatically skipped"
             }
             return AppAdaptationEvaluation(
                 appId = spec.appId,
@@ -244,10 +244,10 @@ object AppAdaptationEvaluator {
                 detectedVariantLabel = variant.displayLabel,
                 versionMatchStatus = VersionRangeMatchStatus.UNSPECIFIED,
                 state = AppAdaptationState.UNSUPPORTED_VARIANT,
-                layer1Summary = "版本 ${formatVersion(fact)} · ${variant.displayLabel}（不适配）",
-                layer2Summary = "已跳过静态扫描",
+                layer1Summary = "Version ${formatVersion(fact)} · ${variant.displayLabel} (unsupported)",
+                layer2Summary = "Static scan skipped",
                 layer3Summary = l3,
-                reason = variant.variantHint ?: "${variant.displayLabel} 不受支持，已自动跳过",
+                reason = variant.variantHint ?: "${variant.displayLabel} is not supported and was automatically skipped",
                 remediationActions = actions,
                 hiddenOnCurrentDevice = false,
             )
@@ -293,7 +293,7 @@ object AppAdaptationEvaluator {
                 layer2Summary = layer2Text,
                 layer3Summary = layer3Text,
                 reason = input.runtimeFact.trippedReason
-                    ?: "运行期触发安全熔断：${relevantTrips.joinToString(", ")}",
+                    ?: "Runtime safety circuit breaker tripped: ${relevantTrips.joinToString(", ")}",
                 activeNotes = activeNotes,
                 remediationActions = listOf(RemediationAction.RESET_CIRCUIT_BREAKER, RemediationAction.RESCAN_APK),
                 hiddenOnCurrentDevice = false,
@@ -315,7 +315,7 @@ object AppAdaptationEvaluator {
                 layer1Summary = layer1Text,
                 layer2Summary = layer2Text,
                 layer3Summary = layer3Text,
-                reason = "当前 Android SDK ${input.deviceProfile.sdkInt} 低于最低要求 ${spec.minAndroidSdk}",
+                reason = "Current Android SDK ${input.deviceProfile.sdkInt} is below the minimum requirement (${spec.minAndroidSdk})",
                 activeNotes = activeNotes,
                 hiddenOnCurrentDevice = false,
             )
@@ -328,7 +328,7 @@ object AppAdaptationEvaluator {
                 add(RemediationAction.OPEN_STORE)
             }.distinct()
             val reason = versionEval.matchedRule?.reason
-                ?: "当前版本（${formatVersion(fact)}）低于最低适配版本 ${activeRange.minSupported?.versionName.orEmpty()}"
+                ?: "Current version (${formatVersion(fact)}) is below the minimum supported version ${activeRange.minSupported?.versionName.orEmpty()}"
             return AppAdaptationEvaluation(
                 appId = spec.appId,
                 spec = spec,
@@ -396,7 +396,7 @@ object AppAdaptationEvaluator {
                 layer1Summary = layer1Text,
                 layer2Summary = layer2Text,
                 layer3Summary = layer3Text,
-                reason = input.staticScanFact.summaryReason ?: "DexKit 静态扫描关键 Hook 符号缺失，已自动禁用",
+                reason = input.staticScanFact.summaryReason ?: "Critical hook symbols missing in DexKit static scan; automatically disabled",
                 activeNotes = activeNotes,
                 remediationActions = listOf(RemediationAction.RESCAN_APK, RemediationAction.OPEN_APP_INFO),
                 hiddenOnCurrentDevice = false,
@@ -418,7 +418,7 @@ object AppAdaptationEvaluator {
                 layer1Summary = layer1Text,
                 layer2Summary = layer2Text,
                 layer3Summary = layer3Text,
-                reason = "未勾选 LSPosed 作用域",
+                reason = "Not enabled in LSPosed scope",
                 activeNotes = activeNotes,
                 remediationActions = listOf(RemediationAction.REQUEST_LSP_SCOPE),
                 hiddenOnCurrentDevice = false,
@@ -438,7 +438,7 @@ object AppAdaptationEvaluator {
                 layer1Summary = layer1Text,
                 layer2Summary = layer2Text,
                 layer3Summary = layer3Text,
-                reason = "LSPosed 模块尚未激活",
+                reason = "LSPosed module is not active",
                 activeNotes = activeNotes,
                 remediationActions = listOf(RemediationAction.REQUEST_LSP_SCOPE),
                 hiddenOnCurrentDevice = false,
@@ -462,7 +462,7 @@ object AppAdaptationEvaluator {
                 layer1Summary = layer1Text,
                 layer2Summary = layer2Text,
                 layer3Summary = layer3Text,
-                reason = if (input.staticScanFact.isScanning) "正在扫描 APK 字节码…" else "等待 DexKit 静态扫描",
+                reason = if (input.staticScanFact.isScanning) "Scanning APK bytecode..." else "Waiting for DexKit static scan",
                 activeNotes = activeNotes,
                 remediationActions = listOf(RemediationAction.RESCAN_APK),
                 hiddenOnCurrentDevice = false,
@@ -482,7 +482,7 @@ object AppAdaptationEvaluator {
         if (hasStaticDegraded || hasWarningRule || hasRuntimeDegraded) {
             val degradeReason = versionEval.matchedRule?.reason
                 ?: input.staticScanFact.summaryReason
-                ?: "部分可选 Hook 功能降级"
+                ?: "Some optional hook features degraded"
             return AppAdaptationEvaluation(
                 appId = spec.appId,
                 spec = spec,
@@ -528,9 +528,9 @@ object AppAdaptationEvaluator {
                 layer2Summary = layer2Text,
                 layer3Summary = layer3Text,
                 reason = if (verifiedBeyond) {
-                    "高于已验证版本上限，但字节码/运行态校验已通过"
+                    "Above tested version ceiling, but bytecode/runtime checks passed"
                 } else {
-                    "高于已验证版本上限，尚无完整字节码探针覆盖"
+                    "Above tested version ceiling without full bytecode probe coverage"
                 },
                 activeNotes = activeNotes,
                 hiddenOnCurrentDevice = false,
@@ -561,7 +561,7 @@ object AppAdaptationEvaluator {
             layer1Summary = layer1Text,
             layer2Summary = layer2Text,
             layer3Summary = layer3Text,
-            reason = if (unverifiedLegacyOnly) "尚未接入声明式探针且未收到运行态上报" else null,
+            reason = if (unverifiedLegacyOnly) "No declarative probes configured and no runtime reports received yet" else null,
             activeNotes = activeNotes,
             hiddenOnCurrentDevice = false,
         )
@@ -575,11 +575,11 @@ object AppAdaptationEvaluator {
         if (watch == null || !watch.connected) {
             val lastVer = watch?.lastKnownVersion?.takeIf { it.isNotBlank() }
             val gmsHint = if (spec.romApplicability == RomApplicability.REQUIRES_GMS && !input.gmsAvailable) {
-                "未检测到可用 Google Play 服务（Data Layer 必需）"
+                "Google Play Services unavailable (required for Data Layer)"
             } else {
                 null
             }
-            val l1 = if (lastVer != null) "上次已知版本 v$lastVer（当前未连表）" else "手表端插件未连接"
+            val l1 = if (lastVer != null) "Last known version v$lastVer (watch disconnected)" else "Watch plugin not connected"
             return AppAdaptationEvaluation(
                 appId = spec.appId,
                 spec = spec,
@@ -588,9 +588,9 @@ object AppAdaptationEvaluator {
                 versionMatchStatus = VersionRangeMatchStatus.UNSPECIFIED,
                 state = AppAdaptationState.WATCH_NOT_CONNECTED,
                 layer1Summary = l1,
-                layer2Summary = "手表端应用，无需手机端 DexKit 扫描",
-                layer3Summary = gmsHint ?: "打开手表端插件后自动握手验证",
-                reason = gmsHint ?: "未连接到手表伴侣插件，请在手表端打开插件",
+                layer2Summary = "Watch app; no phone-side DexKit scan needed",
+                layer3Summary = gmsHint ?: "Auto-handshakes when watch plugin is opened",
+                reason = gmsHint ?: "Not connected to watch companion plugin; please open the plugin on your watch",
                 remediationActions = listOf(RemediationAction.OPEN_WATCH_PLUGIN),
                 hiddenOnCurrentDevice = false,
             )
@@ -605,10 +605,10 @@ object AppAdaptationEvaluator {
                 installedVersionCode = watch.appVersionCode,
                 versionMatchStatus = VersionRangeMatchStatus.UNSPECIFIED,
                 state = AppAdaptationState.INCOMPATIBLE_VERSION,
-                layer1Summary = "手表端 v${watch.appVersion.orEmpty()}（安全鉴权失败）",
-                layer2Summary = "手表端应用",
-                layer3Summary = watch.securityError ?: "签名证书不匹配",
-                reason = watch.securityError ?: "手表端与手机端签名证书不匹配，请使用同一发布渠道版本",
+                layer1Summary = "Watch v${watch.appVersion.orEmpty()} (security auth failed)",
+                layer2Summary = "Watch app",
+                layer3Summary = watch.securityError ?: "Signing certificate mismatch",
+                reason = watch.securityError ?: "Watch and phone signing certificates do not match; please use builds from the same release channel",
                 remediationActions = listOf(RemediationAction.OPEN_WATCH_PLUGIN),
                 hiddenOnCurrentDevice = false,
             )
@@ -623,10 +623,10 @@ object AppAdaptationEvaluator {
                 installedVersionCode = watch.appVersionCode,
                 versionMatchStatus = VersionRangeMatchStatus.BELOW_MIN,
                 state = AppAdaptationState.INCOMPATIBLE_VERSION,
-                layer1Summary = "手表端 v${watch.appVersion.orEmpty()} · 协议 v${watch.protocolVersion}",
-                layer2Summary = "手表端应用",
-                layer3Summary = "需要 WatchLink v$WATCHLINK_EXPECTED_PROTOCOL_VERSION 协议",
-                reason = "WatchLink 协议版本不兼容（手表 v${watch.protocolVersion}，需要 v$WATCHLINK_EXPECTED_PROTOCOL_VERSION）",
+                layer1Summary = "Watch v${watch.appVersion.orEmpty()} · Protocol v${watch.protocolVersion}",
+                layer2Summary = "Watch app",
+                layer3Summary = "Requires WatchLink v$WATCHLINK_EXPECTED_PROTOCOL_VERSION protocol",
+                reason = "Incompatible WatchLink protocol version (watch v${watch.protocolVersion}, requires v$WATCHLINK_EXPECTED_PROTOCOL_VERSION)",
                 remediationActions = listOf(RemediationAction.OPEN_WATCH_PLUGIN),
                 hiddenOnCurrentDevice = false,
             )
@@ -655,9 +655,9 @@ object AppAdaptationEvaluator {
             installedVersionCode = watch.appVersionCode,
             versionMatchStatus = versionEval.status,
             state = state,
-            layer1Summary = "手表端 v${watch.appVersion ?: "?"} · 协议 v$WATCHLINK_EXPECTED_PROTOCOL_VERSION",
-            layer2Summary = "同签名 HMAC-SHA256 双向鉴权通过",
-            layer3Summary = "Wear OS Data Layer 已连接",
+            layer1Summary = "Watch v${watch.appVersion ?: "?"} · Protocol v$WATCHLINK_EXPECTED_PROTOCOL_VERSION",
+            layer2Summary = "Same-signature HMAC-SHA256 mutual auth passed",
+            layer3Summary = "Wear OS Data Layer connected",
             reason = versionEval.matchedRule?.reason,
             activeNotes = notes,
             hiddenOnCurrentDevice = false,
@@ -874,58 +874,58 @@ object AppAdaptationEvaluator {
         val ver = formatVersion(fact)
         val variantTag = variant?.let { " · ${it.displayLabel}" }.orEmpty()
         val statusTag = when {
-            sdkInt < minSdk -> "系统版本低于 SDK $minSdk"
-            versionEval.status == VersionRangeMatchStatus.IN_TESTED_RANGE -> "在已验证范围内"
-            versionEval.status == VersionRangeMatchStatus.ABOVE_TESTED_MAX -> "高于已验证上限"
-            versionEval.status == VersionRangeMatchStatus.BELOW_MIN -> "低于最低适配版本"
-            versionEval.status == VersionRangeMatchStatus.DENYLIST_BLOCKING -> "命中已知不兼容版本"
-            versionEval.status == VersionRangeMatchStatus.DENYLIST_WARNING -> "存在已知版本限制"
-            else -> "已安装"
+            sdkInt < minSdk -> "OS version below SDK $minSdk"
+            versionEval.status == VersionRangeMatchStatus.IN_TESTED_RANGE -> "Within tested range"
+            versionEval.status == VersionRangeMatchStatus.ABOVE_TESTED_MAX -> "Above tested ceiling"
+            versionEval.status == VersionRangeMatchStatus.BELOW_MIN -> "Below minimum supported version"
+            versionEval.status == VersionRangeMatchStatus.DENYLIST_BLOCKING -> "Matches known incompatible version"
+            versionEval.status == VersionRangeMatchStatus.DENYLIST_WARNING -> "Has known version limitations"
+            else -> "Installed"
         }
         return "$ver$variantTag · $statusTag"
     }
 
     private fun buildLayer2Summary(spec: SupportedAppSpec, scan: StaticScanFact): String {
-        if (!spec.requiresLsposedScope) return "非 Hook 依赖（无需字节码扫描）"
-        if (scan.isScanning) return "DexKit 静态扫描中…"
-        if (!scan.scanned) return "待 DexKit 静态扫描"
+        if (!spec.requiresLsposedScope) return "No hook dependency (bytecode scan not needed)"
+        if (scan.isScanning) return "DexKit static scan in progress..."
+        if (!scan.scanned) return "Pending DexKit static scan"
         if (scan.scanMode == ScanMode.REFLECT_ONLY_FALLBACK) {
             return when (scan.scanFallbackReason) {
-                ScanFallbackReason.DEX_STRIPPED_APK -> "系统预编译包，已切运行期反射验证"
-                ScanFallbackReason.APK_UNREADABLE -> "APK 无法直读，已回退运行期反射验证"
-                else -> "已回退运行期反射验证"
+                ScanFallbackReason.DEX_STRIPPED_APK -> "Pre-compiled system package; using runtime reflection"
+                ScanFallbackReason.APK_UNREADABLE -> "APK unreadable; fell back to runtime reflection"
+                else -> "Fell back to runtime reflection"
             }
         }
         val relevant = filterUnitStatuses(spec, scan.unitStatuses)
-        if (relevant.isEmpty()) return "尚未覆盖声明式 DexKit 单元"
+        if (relevant.isEmpty()) return "No declarative DexKit units covered yet"
         val ok = relevant.values.count { it == StaticUnitStatus.AVAILABLE }
         val degraded = relevant.values.count { it == StaticUnitStatus.DEGRADED }
         val bad = relevant.values.count {
             it == StaticUnitStatus.INCOMPATIBLE_STATIC || it == StaticUnitStatus.SDK_UNSUPPORTED
         }
         return when {
-            bad > 0 -> "DexKit 扫描异常：$bad/${relevant.size} 单元不兼容"
-            degraded > 0 -> "DexKit 扫描降级：$ok/${relevant.size} 正常，$degraded 降级"
-            else -> "DexKit 静态扫描全部通过（$ok/${relevant.size} 单元）"
+            bad > 0 -> "DexKit scan error: $bad/${relevant.size} unit(s) incompatible"
+            degraded > 0 -> "DexKit scan degraded: $ok/${relevant.size} OK, $degraded degraded"
+            else -> "DexKit static scan passed ($ok/${relevant.size} units)"
         }
     }
 
     private fun buildLayer3Summary(spec: SupportedAppSpec, runtime: RuntimeTelemetryFact): String {
-        if (!spec.requiresLsposedScope) return "无需 LSPosed 作用域"
+        if (!spec.requiresLsposedScope) return "No LSPosed scope required"
         if (runtime.trippedUnitIds.isNotEmpty()) {
-            return "运行期熔断（${runtime.trippedUnitIds.size} 单元已保护性禁用）"
+            return "Runtime circuit open (${runtime.trippedUnitIds.size} unit(s) disabled for safety)"
         }
         return when (runtime.inLspScope) {
-            false -> "未勾选 LSPosed 作用域"
+            false -> "Not enabled in LSPosed scope"
             true -> if (runtime.runtimeObservedUnits > 0) {
-                "作用域已勾选 · 运行态已上报 ${runtime.runtimeInstalledHooks} hooks"
+                "Scope enabled · ${runtime.runtimeInstalledHooks} hook(s) reported at runtime"
             } else {
-                "作用域已勾选 · 等待宿主进程上报"
+                "Scope enabled · Waiting for host process report"
             }
             null -> if (runtime.moduleActive) {
-                "模块已激活（作用域状态未知）"
+                "Module active (scope status unknown)"
             } else {
-                "LSPosed 模块未激活"
+                "LSPosed module not active"
             }
         }
     }

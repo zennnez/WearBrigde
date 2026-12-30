@@ -114,23 +114,23 @@ class WatchApkRepository(
         }
         if (specificFailure != null) {
             val suffix = if (unresponsive.isNotEmpty()) {
-                "（另未收到 ${unresponsive.joinToString("、")} 响应）"
+                " (no response from ${unresponsive.joinToString(", ")})"
             } else {
                 ""
             }
-            return "${shortPluginName(specificFailure.first)}：${specificFailure.second}$suffix"
+            return "${shortPluginName(specificFailure.first)}: ${specificFailure.second}$suffix"
         }
-        val failedSummary = dispatch.failedPlugins.entries.joinToString("；") { (pkg, msg) ->
-            "${shortPluginName(pkg)}：${summarizeFailureReason(msg)}"
+        val failedSummary = dispatch.failedPlugins.entries.joinToString("; ") { (pkg, msg) ->
+            "${shortPluginName(pkg)}: ${summarizeFailureReason(msg)}"
         }
         when {
             unresponsive.isNotEmpty() && failedSummary.isNotEmpty() ->
-                "手表插件无响应（${unresponsive.joinToString("、")}），其他插件回报：$failedSummary。" +
-                    "请确认 LSPosed 已勾选并重启 ${unresponsive.joinToString("、")} 后重试"
+                "Watch plugin unresponsive (${unresponsive.joinToString(", ")}); other plugins reported: $failedSummary. " +
+                    "Please confirm ${unresponsive.joinToString(", ")} is enabled in LSPosed and restarted, then try again"
 
             unresponsive.isNotEmpty() ->
-                "手表插件无响应（${unresponsive.joinToString("、")}）：" +
-                    "请确认 LSPosed 已勾选手表插件，且更新 WearBridge 后已重启该插件"
+                "Watch plugin unresponsive (${unresponsive.joinToString(", ")}): " +
+                    "Please confirm the watch plugin is enabled in LSPosed and restarted after updating WearBridge"
 
             else -> DEFAULT_TIMEOUT_MESSAGE
         }
@@ -147,7 +147,7 @@ class WatchApkRepository(
      */
     fun stageApkFromUri(uri: Uri): WatchApkStageResult {
         val ctx = context?.applicationContext
-            ?: return WatchApkStageResult.Invalid("应用上下文不可用")
+            ?: return WatchApkStageResult.Invalid("Application context unavailable")
 
         val rawDisplayName = queryDisplayName(ctx, uri)
         val stageDir = File(ctx.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
@@ -159,17 +159,17 @@ class WatchApkRepository(
                     input.copyTo(output, bufferSize = WifiDirectTransferPolicy.FILE_STAGE_BUFFER_BYTES)
                         .also { output.flush() }
                 }
-            } ?: return WatchApkStageResult.Invalid("无法读取所选文件，请重试")
+            } ?: return WatchApkStageResult.Invalid("Unable to read selected file; please try again")
 
             if (copiedBytes <= 0L || !tempFile.isFile) {
                 tempFile.delete()
-                return WatchApkStageResult.Invalid("所选文件为空，无法推送")
+                return WatchApkStageResult.Invalid("Selected file is empty; unable to push")
             }
 
             finalizeStagedTempFile(ctx, stageDir, tempFile, rawDisplayName)
         } catch (t: Throwable) {
             tempFile.delete()
-            WatchApkStageResult.Invalid("读取安装包失败：${t.message ?: t.javaClass.simpleName}")
+            WatchApkStageResult.Invalid("Failed to read APK: ${t.message ?: t.javaClass.simpleName}")
         }
     }
 
@@ -183,9 +183,9 @@ class WatchApkRepository(
         preferredFileName: String? = null,
     ): WatchApkStageResult {
         val ctx = context?.applicationContext
-            ?: return WatchApkStageResult.Invalid("应用上下文不可用")
+            ?: return WatchApkStageResult.Invalid("Application context unavailable")
         if (!sourceFile.isFile || sourceFile.length() <= 0L) {
-            return WatchApkStageResult.Invalid("本地安装包不存在或为空，请重新下载")
+            return WatchApkStageResult.Invalid("Local APK file does not exist or is empty; please download again")
         }
 
         val stageDir = File(ctx.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
@@ -200,14 +200,14 @@ class WatchApkRepository(
             }
             if (copiedBytes <= 0L || !tempFile.isFile) {
                 tempFile.delete()
-                return WatchApkStageResult.Invalid("安装包复制失败，无法推送")
+                return WatchApkStageResult.Invalid("Failed to copy APK; unable to push")
             }
 
             val rawName = preferredFileName?.takeIf { it.isNotBlank() } ?: sourceFile.name
             finalizeStagedTempFile(ctx, stageDir, tempFile, rawName)
         } catch (t: Throwable) {
             tempFile.delete()
-            WatchApkStageResult.Invalid("读取安装包失败：${t.message ?: t.javaClass.simpleName}")
+            WatchApkStageResult.Invalid("Failed to read APK: ${t.message ?: t.javaClass.simpleName}")
         }
     }
 
@@ -219,14 +219,14 @@ class WatchApkRepository(
     ): WatchApkStageResult {
         if (!UpdateDownloader.hasZipHeader(tempFile)) {
             tempFile.delete()
-            return WatchApkStageResult.Invalid("文件格式无效，请选择标准 .apk 安装包")
+            return WatchApkStageResult.Invalid("Invalid file format; please select a valid .apk file")
         }
 
         val pm = ctx.packageManager
         val archiveInfo = parseArchiveInfo(pm, tempFile)
         if (archiveInfo == null || archiveInfo.packageName.isNullOrBlank()) {
             tempFile.delete()
-            return WatchApkStageResult.Invalid("APK 解析失败，文件可能已损坏或并非有效安装包")
+            return WatchApkStageResult.Invalid("Failed to parse APK; file may be corrupted or not a valid Android package")
         }
 
         val pkgName = archiveInfo.packageName.orEmpty()
@@ -284,7 +284,7 @@ class WatchApkRepository(
     ): WatchApkPushTriggerResult {
         val targetPlugins = resolveTargetPlugins()
         if (targetPlugins.isEmpty()) {
-            val message = "未检测到已安装的 Galaxy Watch 插件，请先安装并连接 Galaxy Wearable"
+            val message = "No installed Galaxy Watch plugin detected; please install and connect Galaxy Wearable first"
             recordOutcome(
                 stage = WatchApkPushStage.FAILED,
                 success = false,
@@ -300,7 +300,7 @@ class WatchApkRepository(
         if (broadcastSender == null) {
             val file = File(staged.stagedFilePath)
             if (!file.isFile || file.length() <= 0L) {
-                val message = "暂存的安装包已失效，请重新选择 APK 文件"
+                val message = "Staged APK is no longer valid; please select the APK file again"
                 recordOutcome(
                     stage = WatchApkPushStage.FAILED,
                     success = false,
@@ -321,7 +321,7 @@ class WatchApkRepository(
         } else {
             WatchApkTransport.BLUETOOTH
         }
-        val initialMessage = "已向手表插件下发「${staged.labelOrPackage}」，正在等待插件开始传输…"
+        val initialMessage = "Dispatched \"${staged.labelOrPackage}\" to watch plugin, waiting for transfer to start…"
         synchronized(dispatchLock) {
             activeDispatch = ActivePushDispatch(
                 pushId = pushId,
@@ -395,7 +395,7 @@ class WatchApkRepository(
                     activeDispatch = null
                 }
             }
-            val message = "下发 APK 推送广播失败，请确认手表插件已安装并在运行"
+            val message = "Failed to send APK push broadcast; please confirm the watch plugin is installed and running"
             recordOutcome(
                 stage = WatchApkPushStage.FAILED,
                 success = false,
@@ -448,9 +448,9 @@ class WatchApkRepository(
         val resolvedTransport = if (transport != WatchApkTransport.UNKNOWN) transport else current.lastTransport
         val label = resolvedApp.ifBlank { resolvedPkg.ifBlank { resolvedFile } }
         var resolvedMessage = detail?.takeIf { it.isNotBlank() } ?: when (stage) {
-            WatchApkPushStage.SENT -> "「$label」已推送至手表，请在手表屏幕点击「安装」确认"
-            WatchApkPushStage.FAILED -> "推送「$label」到手表失败"
-            WatchApkPushStage.SENDING -> "正在向手表推送「$label」…"
+            WatchApkPushStage.SENT -> "\"$label\" pushed to watch; tap Install on your watch to confirm"
+            WatchApkPushStage.FAILED -> "Failed to push \"$label\" to watch"
+            WatchApkPushStage.SENDING -> "Pushing \"$label\" to watch…"
             else -> current.lastMessage
         }
 
@@ -585,14 +585,14 @@ class WatchApkRepository(
             dispatch.failedPlugins.filterKeys { it !in dispatch.targetPlugins }.values
         return ordered.firstOrNull { !it.startsWith(NOT_CONNECTED_PREFIX) }
             ?: ordered.firstOrNull()
-            ?: "推送安装包到手表失败"
+            ?: "Failed to push APK to watch"
     }
 
     private fun shortPluginName(packageName: String): String =
         packageName.substringAfterLast('.').ifBlank { packageName }
 
     private fun summarizeFailureReason(message: String): String =
-        if (message.startsWith(NOT_CONNECTED_PREFIX)) "未连接手表" else message
+        if (message.startsWith(NOT_CONNECTED_PREFIX)) "Watch not connected" else message
 
     private fun queryDisplayName(ctx: Context, uri: Uri): String? {
         return try {
@@ -724,9 +724,9 @@ class WatchApkRepository(
         private const val KEY_LAST_SUCCESS = "last_success"
         private const val KEY_LAST_MESSAGE = "last_message"
         private const val KEY_TRANSFER_MODE = "transfer_mode"
-        private const val NOT_CONNECTED_PREFIX = "未检测到已连接的手表"
+        private const val NOT_CONNECTED_PREFIX = "No connected watch detected"
         private const val LEGACY_CLAIMED_PLUGIN = "<legacy>"
         private const val DEFAULT_TIMEOUT_MESSAGE =
-            "等待手表插件回传超时：请确认 LSPosed 已勾选手表插件、插件已重启且手表处于连接状态"
+            "Timed out waiting for watch plugin response: please confirm the watch plugin is enabled in LSPosed, restarted, and the watch is connected"
     }
 }

@@ -70,26 +70,26 @@ private enum class MainTab(
     val selectedIcon: ImageVector = icon,
 ) {
     DASHBOARD(
-        label = "总览",
+        label = "Overview",
         title = "WearBridge",
         icon = WearBridgeIcons.WatchCockpit,
         selectedIcon = WearBridgeIcons.WatchCockpitFilled,
     ),
     LINK(
-        label = "联动",
-        title = "设备联动",
+        label = "Sync",
+        title = "Device Sync",
         icon = WearBridgeIcons.SyncBidirectional,
         selectedIcon = WearBridgeIcons.SyncBidirectionalFilled,
     ),
     ECOLOGY(
-        label = "生态",
-        title = "生态与健康",
+        label = "Ecosystem",
+        title = "Ecosystem & Health",
         icon = WearBridgeIcons.EcosystemHub,
         selectedIcon = WearBridgeIcons.EcosystemHubFilled,
     ),
     SYSTEM(
-        label = "系统",
-        title = "系统与守护",
+        label = "System",
+        title = "System & Guard",
         icon = MiuixIcons.Settings,
         selectedIcon = MiuixIcons.Settings,
     ),
@@ -147,7 +147,7 @@ fun WearBridgeAppRoot(
                 is AppUiEffect.CopyToClipboard -> {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     clipboard?.setPrimaryClip(ClipData.newPlainText(effect.label, effect.text))
-                    snackbarHostState.showSnackbar(message = "已复制：${effect.label}")
+                    snackbarHostState.showSnackbar(message = "Copied: ${effect.label}")
                 }
 
                 is AppUiEffect.ShareFile -> {
@@ -163,7 +163,7 @@ fun WearBridgeAppRoot(
                             },
                         )
                     } catch (_: Throwable) {
-                        snackbarHostState.showSnackbar(message = "未找到可分享诊断文件的应用")
+                        snackbarHostState.showSnackbar(message = "No app found to share diagnostic file")
                     }
                 }
             }
@@ -218,7 +218,7 @@ fun WearBridgeAppRoot(
 
     FailureDialog(
         failure = state.failureDialog,
-        onCopy = { output -> onAction(AppUiAction.CopyText("错误日志", output)) },
+        onCopy = { output -> onAction(AppUiAction.CopyText("Error Log", output)) },
         onDismiss = { onAction(AppUiAction.DismissFailureDialog) },
     )
 
@@ -358,7 +358,7 @@ private fun MainShell(
                         IconButton(onClick = popDetailPage) {
                             Icon(
                                 imageVector = MiuixIcons.Back,
-                                contentDescription = "返回",
+                                contentDescription = "Back",
                                 modifier = Modifier.size(22.dp),
                                 tint = colors.inkPrimary,
                             )
@@ -376,7 +376,7 @@ private fun MainShell(
                             Box {
                                 Icon(
                                     imageVector = WearBridgeIcons.ShieldCheck,
-                                    contentDescription = "环境检查",
+                                    contentDescription = "Environment Check",
                                     modifier = Modifier.size(21.dp),
                                     tint = shieldTint,
                                 )

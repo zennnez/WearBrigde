@@ -117,7 +117,7 @@ class KeepAliveRepository(
             if (installedCheck(PackageNames.SHEALTH)) {
                 result += KeepAliveTarget(
                     packageName = PackageNames.SHEALTH,
-                    label = "三星健康",
+                    label = "Samsung Health",
                     tier = KeepAliveTargetTier.EXTENDED,
                 )
             }
@@ -126,7 +126,7 @@ class KeepAliveRepository(
             ) {
                 result += KeepAliveTarget(
                     packageName = PackageNames.MI_HEALTH,
-                    label = "小米运动健康",
+                    label = "Mi Fitness",
                     tier = KeepAliveTargetTier.EXTENDED,
                 )
             }
@@ -135,7 +135,7 @@ class KeepAliveRepository(
             ) {
                 result += KeepAliveTarget(
                     packageName = PackageNames.DESKCLOCK,
-                    label = "系统时钟",
+                    label = "System Clock",
                     tier = KeepAliveTargetTier.EXTENDED,
                 )
             }
@@ -185,7 +185,7 @@ class KeepAliveRepository(
         if (!applyRunning.compareAndSet(false, true)) {
             return KeepAliveActionResult(
                 ok = true,
-                summary = "保活任务正在执行中，跳过重复触发",
+                summary = "Keep-alive task is already running; skipping duplicate trigger",
             )
         }
         try {
@@ -210,13 +210,13 @@ class KeepAliveRepository(
 
             if (!out.ok || !metrics.rootGranted) {
                 val msg = if (!metrics.rootGranted) {
-                    "无法获取 Root 权限"
+                    "Root access unavailable"
                 } else {
-                    "保活执行失败（exit=${out.code}）"
+                    "Keep-alive execution failed (exit=${out.code})"
                 }
                 val detail = out.text.ifBlank { msg }
                 recordLastRun(ok = false, summary = msg)
-                eventLogStore?.add("Root 保活失败：$msg", SyncDirection.SYSTEM)
+                eventLogStore?.add("Root keep-alive failed: $msg", SyncDirection.SYSTEM)
                 return KeepAliveActionResult(
                     ok = false,
                     summary = msg,
@@ -236,7 +236,7 @@ class KeepAliveRepository(
                 metrics.revivedPackages.isNotEmpty() ||
                 metrics.thawedPids > 0
             if (notable) {
-                eventLogStore?.add("Root 保活（$trigger）：$summary", SyncDirection.SYSTEM)
+                eventLogStore?.add("Root keep-alive ($trigger): $summary", SyncDirection.SYSTEM)
             }
 
             return KeepAliveActionResult(
@@ -267,7 +267,7 @@ class KeepAliveRepository(
         )
         val rootOk = out.ok && KeepAliveStatusParser.parseRootGrantedOnly(out.text)
         if (!rootOk) {
-            val msg = "恢复默认策略失败：无法获取 Root 权限"
+            val msg = "Failed to restore default policy: Root access unavailable"
             recordLastRun(ok = false, summary = msg)
             return KeepAliveActionResult(
                 ok = false,
@@ -277,9 +277,9 @@ class KeepAliveRepository(
             )
         }
 
-        val summary = "已停用保活并恢复 ${packages.size} 个应用的系统默认策略"
+        val summary = "Disabled keep-alive and restored system default policies for ${packages.size} app(s)"
         recordLastRun(ok = true, summary = summary)
-        eventLogStore?.add("Root 保活：$summary", SyncDirection.SYSTEM)
+        eventLogStore?.add("Root keep-alive: $summary", SyncDirection.SYSTEM)
         return KeepAliveActionResult(ok = true, summary = summary)
     }
 
@@ -314,12 +314,12 @@ class KeepAliveRepository(
         private const val ROOT_UNAVAILABLE_CODE = -1
 
         private fun pluginLabel(packageName: String): String = when (packageName) {
-            PackageNames.PLUGIN -> "Galaxy Watch 插件"
-            PackageNames.PLUGIN_WATCH7 -> "Galaxy Watch7 插件"
-            PackageNames.PLUGIN_WATCH6 -> "Galaxy Watch6 插件"
-            PackageNames.HEART_PLUGIN -> "Galaxy Watch5 插件"
-            PackageNames.WATER_PLUGIN -> "Galaxy Watch 插件 (Watch4/FE)"
-            else -> "Galaxy Watch 插件"
+            PackageNames.PLUGIN -> "Galaxy Watch Plugin"
+            PackageNames.PLUGIN_WATCH7 -> "Galaxy Watch7 Plugin"
+            PackageNames.PLUGIN_WATCH6 -> "Galaxy Watch6 Plugin"
+            PackageNames.HEART_PLUGIN -> "Galaxy Watch5 Plugin"
+            PackageNames.WATER_PLUGIN -> "Galaxy Watch Plugin (Watch4/FE)"
+            else -> "Galaxy Watch Plugin"
         }
 
         internal fun formatApplySummary(
@@ -329,18 +329,18 @@ class KeepAliveRepository(
         ): String {
             val details = mutableListOf<String>()
             if (metrics.revivedPackages.isNotEmpty()) {
-                details += "拉起 ${metrics.revivedPackages.size} 个插件"
+                details += "revived ${metrics.revivedPackages.size} plugin(s)"
             }
             if (metrics.thawedPids > 0) {
-                details += "解冻 ${metrics.thawedPids} 进程"
+                details += "thawed ${metrics.thawedPids} process(es)"
             }
             if (protectOom && metrics.oomProtectedPids > 0) {
-                details += "OOM ${KeepAliveConfig.TARGET_OOM_ADJ}：${metrics.oomProtectedPids} 进程"
+                details += "OOM ${KeepAliveConfig.TARGET_OOM_ADJ}: ${metrics.oomProtectedPids} process(es)"
             }
             return if (details.isEmpty()) {
-                "已加固 $targetCount 个目标（策略与状态已就绪）"
+                "Protected $targetCount target(s) (policies and states ready)"
             } else {
-                "已加固 $targetCount 个目标（${details.joinToString("，")}）"
+                "Protected $targetCount target(s) (${details.joinToString(", ")})"
             }
         }
 

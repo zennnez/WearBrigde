@@ -86,7 +86,7 @@ object VersionComparator {
         apkSha256: String? = null,
     ): UpdateCheckResult {
         val trimmedTag = tag.trim()
-        if (trimmedTag.isEmpty()) return UpdateCheckResult.Failed("响应缺少版本号")
+        if (trimmedTag.isEmpty()) return UpdateCheckResult.Failed("Response is missing version tag")
         val version = normalizeVersion(trimmedTag)
         if (!isNewer(version, currentVersion)) return UpdateCheckResult.UpToDate
         return UpdateCheckResult.Available(
@@ -112,7 +112,7 @@ object VersionComparator {
         channel: UpdateChannel = UpdateChannel.STABLE,
     ): UpdateCheckResult {
         val entries = entryRegex.findAll(xml).toList()
-        if (entries.isEmpty()) return UpdateCheckResult.Failed("响应缺少版本条目")
+        if (entries.isEmpty()) return UpdateCheckResult.Failed("Response is missing release entries")
 
         var sawValidTag = false
         var best: UpdateInfo? = null
@@ -144,7 +144,7 @@ object VersionComparator {
             }
         }
 
-        if (!sawValidTag) return UpdateCheckResult.Failed("响应缺少版本链接")
+        if (!sawValidTag) return UpdateCheckResult.Failed("Response is missing release links")
         val selected = best ?: return UpdateCheckResult.UpToDate
         return if (isNewer(selected.version, currentVersion)) {
             UpdateCheckResult.Available(selected)

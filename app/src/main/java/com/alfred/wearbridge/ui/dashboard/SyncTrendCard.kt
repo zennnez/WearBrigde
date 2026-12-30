@@ -60,9 +60,9 @@ fun SyncTrendCard(
     val focused = days.getOrNull(selectedIndex)
 
     val a11ySummary = if (focused != null) {
-        "近 7 天联动统计，已选 ${focused.label}，手表到手机 ${focused.watchToPhone} 次，手机到手表 ${focused.phoneToWatch} 次"
+        "7-day sync stats, selected ${focused.label}, Watch to Phone ${focused.watchToPhone}, Phone to Watch ${focused.phoneToWatch}"
     } else {
-        "近 7 天联动统计，共 $total 次"
+        "7-day sync stats, $total total"
     }
 
     SurfaceCard(
@@ -75,7 +75,7 @@ fun SyncTrendCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "近 7 天联动",
+                text = "7-Day Sync",
                 modifier = Modifier.weight(1f),
                 style = type.tileTitle,
                 color = colors.inkPrimary,
@@ -84,8 +84,8 @@ fun SyncTrendCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            LegendMark(color = colors.primary, label = "表→机")
-            LegendMark(color = colors.teal, label = "机→表")
+            LegendMark(color = colors.primary, label = "W→P")
+            LegendMark(color = colors.teal, label = "P→W")
 
             Spacer(Modifier.width(4.dp))
 
@@ -93,7 +93,7 @@ fun SyncTrendCard(
                 text = if (focused != null) {
                     "${focused.label} ${focused.watchToPhone}/${focused.phoneToWatch}"
                 } else {
-                    "共 $total 次"
+                    "$total total"
                 },
                 style = type.caption,
                 color = if (focused != null) colors.primary else colors.inkTertiary,
@@ -360,7 +360,7 @@ private fun TrendBarCanvas(
 
         if (days.sumOf { it.total } == 0) {
             val emptyMeasured = textMeasurer.measure(
-                text = "最近 7 天暂无同步记录",
+                text = "No sync records in the last 7 days",
                 style = emptyTextStyle.copy(color = labelColor),
             )
             drawText(

@@ -150,15 +150,15 @@ object VoiceRecorderPathPolicy {
     fun validateCustomTargetDir(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        if (trimmed.length > MAX_PATH_LENGTH) return "目录路径过长"
-        if (containsUnsafeControlChar(trimmed)) return "目录包含非法控制字符"
-        if (trimmed.contains('\\')) return "目录不能包含反斜杠"
-        if (!trimmed.startsWith("/")) return "必须使用绝对路径（如 /sdcard/...）"
-        if (hasTraversalSegment(trimmed)) return "目录不能包含 . 或 .."
+        if (trimmed.length > MAX_PATH_LENGTH) return "Directory path is too long"
+        if (containsUnsafeControlChar(trimmed)) return "Directory contains invalid control characters"
+        if (trimmed.contains('\\')) return "Directory cannot contain backslashes"
+        if (!trimmed.startsWith("/")) return "Must use an absolute path (e.g. /sdcard/...)"
+        if (hasTraversalSegment(trimmed)) return "Directory cannot contain . or .."
         val normalized = normalizeCustomTargetDir(trimmed)
         val normalizedRoots = ALLOWED_CUSTOM_TARGET_ROOTS.map { normalizeRootPrefix(it) }
         if (normalizedRoots.none { normalized.startsWith(it) && normalized.length > it.length }) {
-            return "必须位于外部存储子目录下（/sdcard/... 或 /storage/emulated/0/...）"
+            return "Must be a subdirectory under external storage (/sdcard/... or /storage/emulated/0/...)"
         }
         return null
     }

@@ -12,8 +12,8 @@ class KeepAliveStatusParserTest {
 
     private val targets = listOf(
         KeepAliveTarget(PackageNames.MODULE, "WearBridge", KeepAliveTargetTier.CORE),
-        KeepAliveTarget(PackageNames.PLUGIN, "Galaxy Watch 插件", KeepAliveTargetTier.CORE, isPlugin = true),
-        KeepAliveTarget(PackageNames.SHEALTH, "三星健康", KeepAliveTargetTier.EXTENDED),
+        KeepAliveTarget(PackageNames.PLUGIN, "Galaxy Watch Plugin", KeepAliveTargetTier.CORE, isPlugin = true),
+        KeepAliveTarget(PackageNames.SHEALTH, "Samsung Health", KeepAliveTargetTier.EXTENDED),
     )
 
     @Test

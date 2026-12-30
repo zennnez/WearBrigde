@@ -336,7 +336,7 @@ class UpdateRepositoryTest {
             {
               "tag_name": "v0.9.1",
               "html_url": "https://github.com/799953468/WearBrigde/releases/tag/v0.9.1",
-              "body": "### \u66f4\u65b0\u5185\u5bb9\r\n- Fix \"quotes\" & \\path\\ {ok} [1, 2]",
+              "body": "### Release notes\r\n- Fix \"quotes\" & \\path\\ {ok} [1, 2]",
               "published_at": "2026-12-18T15:00:00Z",
               "draft": false,
               "prerelease": false,
@@ -362,7 +362,7 @@ class UpdateRepositoryTest {
         ) as UpdateCheckResult.Available
 
         assertEquals("v0.9.1", result.info.tag)
-        assertEquals("### 更新内容\r\n- Fix \"quotes\" & \\path\\ {ok} [1, 2]", result.info.notes)
+        assertEquals("### Release notes\r\n- Fix \"quotes\" & \\path\\ {ok} [1, 2]", result.info.notes)
         assertEquals("https://example.com/release.apk", result.info.apkDownloadUrl)
         assertEquals("WearBridge-v0.9.1.apk", result.info.apkFileName)
         assertEquals(8_388_608L, result.info.apkSizeBytes)

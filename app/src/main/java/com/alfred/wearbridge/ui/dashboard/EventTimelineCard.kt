@@ -86,7 +86,7 @@ fun EventTimelineCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "最近事件",
+                text = "Recent Events",
                 modifier = Modifier.weight(1f),
                 style = type.tileTitle,
                 color = colors.inkPrimary,
@@ -108,9 +108,9 @@ fun EventTimelineCard(
                     EventFilter.entries.forEach { option ->
                         val selected = filter == option
                         val shortLabel = when (option) {
-                            EventFilter.ALL -> "全部"
-                            EventFilter.WATCH_TO_PHONE -> "表→机"
-                            EventFilter.PHONE_TO_WATCH -> "机→表"
+                            EventFilter.ALL -> "All"
+                            EventFilter.WATCH_TO_PHONE -> "W→P"
+                            EventFilter.PHONE_TO_WATCH -> "P→W"
                         }
                         Box(
                             modifier = Modifier
@@ -150,9 +150,9 @@ fun EventTimelineCard(
             ) {
                 Text(
                     text = when {
-                        !reportEventsEnabled -> "事件记录已关闭，开启后可在此查看同步历史"
-                        events.isEmpty() -> "暂无联动记录，触发勿扰或闹钟同步后自动显示"
-                        else -> "当前筛选方向暂无记录"
+                        !reportEventsEnabled -> "Event logging is off. Enable it to view sync history here."
+                        events.isEmpty() -> "No sync events yet. They will appear here after DND or alarm syncs trigger."
+                        else -> "No records for the selected direction"
                     },
                     modifier = Modifier.weight(1f),
                     style = type.cardSummary,
@@ -160,7 +160,7 @@ fun EventTimelineCard(
                 )
                 if (!reportEventsEnabled) {
                     ActionChip(
-                        text = "开启",
+                        text = "Enable",
                         prominent = true,
                         onClick = onEnableEventReporting,
                     )
@@ -187,7 +187,7 @@ fun EventTimelineCard(
             ) {
                 if (filtered.size > INLINE_EVENT_LIMIT) {
                     Text(
-                        text = "查看全部 ${filtered.size} 条",
+                        text = "View all ${filtered.size}",
                         style = type.label,
                         color = colors.primary,
                         modifier = Modifier
@@ -199,7 +199,7 @@ fun EventTimelineCard(
                     Spacer(Modifier.width(1.dp))
                 }
                 Text(
-                    text = "清空记录",
+                    text = "Clear",
                     style = type.caption,
                     color = colors.inkTertiary,
                     modifier = Modifier
@@ -213,7 +213,7 @@ fun EventTimelineCard(
 
     WindowBottomSheet(
         show = showAllSheet,
-        title = "全部联动事件（${filtered.size}）",
+        title = "All Sync Events (${filtered.size})",
         onDismissRequest = { showAllSheet = false },
     ) {
         LazyColumn(
@@ -237,9 +237,9 @@ fun EventTimelineCard(
 
     ConfirmDialog(
         show = showClearConfirm,
-        title = "清空同步记录？",
-        summary = "将清除事件日志与近期同步统计，不影响任何功能开关。",
-        confirmText = "清空",
+        title = "Clear sync history?",
+        summary = "This will clear event logs and recent sync statistics without affecting any feature toggles.",
+        confirmText = "Clear",
         onConfirm = {
             showClearConfirm = false
             onClearEvents()
@@ -254,7 +254,10 @@ private fun EventRow(record: EventRecord) {
     val type = WearBridgeTheme.typography
     val isFaultMessage = record.message.contains("异常") ||
         record.message.contains("失败") ||
-        record.message.contains("熔断")
+        record.message.contains("熔断") ||
+        record.message.contains("error", ignoreCase = true) ||
+        record.message.contains("fail", ignoreCase = true) ||
+        record.message.contains("circuit", ignoreCase = true)
     val dotColor = when {
         isFaultMessage -> colors.danger
         record.direction == SyncDirection.WATCH_TO_PHONE -> colors.primary

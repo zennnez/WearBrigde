@@ -9,10 +9,10 @@ enum class WatchApkTransferMode(
     val preferWifiDirect: Boolean,
 ) {
     /** Try Samsung's Wi-Fi Direct file server first and fall back to Bluetooth Channel automatically. */
-    AUTO("智能（优先 Wi-Fi）", preferWifiDirect = true),
+    AUTO("Smart (Wi-Fi preferred)", preferWifiDirect = true),
 
     /** Stream directly over Wearable DataLayer Bluetooth `ChannelClient` without Wi-Fi Direct handshake. */
-    BLUETOOTH_ONLY("仅蓝牙通道", preferWifiDirect = false),
+    BLUETOOTH_ONLY("Bluetooth only", preferWifiDirect = false),
     ;
 
     companion object {
@@ -40,7 +40,7 @@ enum class WatchApkPushStage {
 enum class WatchApkTransport(val label: String) {
     UNKNOWN(""),
     WIFI_DIRECT("Wi-Fi Direct"),
-    BLUETOOTH("蓝牙通道"),
+    BLUETOOTH("Bluetooth"),
     ;
 
     companion object {
@@ -131,17 +131,17 @@ object WatchApkFileNamePolicy {
     fun isApplicationPackageChannelPath(path: String?): Boolean =
         !path.isNullOrBlank() && path.startsWith(CHANNEL_PATH_PREFIX)
 
-    /** Formats a GMS `ChannelClient` close reason into a user-readable Chinese failure suffix. */
+    /** Formats a GMS `ChannelClient` close reason into a user-readable English failure suffix. */
     fun formatChannelCloseReason(closeReason: Int, errorCode: Int): String {
         val reason = when (closeReason) {
-            0 -> "正常关闭"
-            1 -> "手表蓝牙连接已断开"
-            2 -> "手表端已关闭通道"
-            3 -> "手机端已取消传输"
-            4 -> "连接超时（请确认手表在线且在附近）"
-            else -> "通道错误($closeReason)"
+            0 -> "Closed normally"
+            1 -> "Watch Bluetooth disconnected"
+            2 -> "Channel closed by watch"
+            3 -> "Transfer canceled by phone"
+            4 -> "Connection timed out (ensure watch is online and nearby)"
+            else -> "Channel error ($closeReason)"
         }
-        return if (errorCode != 0) "$reason，错误码 $errorCode" else reason
+        return if (errorCode != 0) "$reason (error code $errorCode)" else reason
     }
 
     private fun cleanStem(input: String): String {

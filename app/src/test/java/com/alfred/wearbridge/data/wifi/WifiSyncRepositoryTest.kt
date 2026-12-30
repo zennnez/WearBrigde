@@ -80,14 +80,14 @@ class WifiSyncRepositoryTest {
             success = true,
             networkCount = 4,
             targetCount = 1,
-            detail = "已推送 4 个 Wi-Fi 配置",
+            detail = "Pushed 4 Wi-Fi profiles",
             timeMs = 9_000L,
         )
         val updated = repo.currentStatus()
         assertEquals(true, updated.lastSuccess)
         assertEquals(4, updated.lastNetworkCount)
         assertEquals(9_000L, updated.lastSyncAtMs)
-        assertEquals("已推送 4 个 Wi-Fi 配置", updated.lastMessage)
+        assertEquals("Pushed 4 Wi-Fi profiles", updated.lastMessage)
     }
 
     private class FakeShell(

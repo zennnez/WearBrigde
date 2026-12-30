@@ -111,7 +111,7 @@ class ProcessCameraPreviewStreamer(
     private fun spawnDaemonProcess(cleanMac: String?, portraitCropCenterY: Float?) {
         val apkPath = appContext.applicationInfo.sourceDir
         if (apkPath.isNullOrBlank() || !isSafePosixPath(apkPath)) {
-            val msg = "实时预览启动失败：APK 路径校验未通过 ($apkPath)"
+            val msg = "Failed to start live preview: APK path validation failed ($apkPath)"
             Log.e(PackageNames.LOG_TAG, "CameraPreviewStreamer: invalid sourceDir '$apkPath'")
             onStatusEvent?.invoke(msg)
             return
@@ -162,7 +162,7 @@ class ProcessCameraPreviewStreamer(
                     if (exitCode != null && exitCode != 0) {
                         val detail = lastNonEmptyLine?.take(120) ?: "exit=$exitCode"
                         Log.w(PackageNames.LOG_TAG, "CamPreviewProc exited with code=$exitCode ($detail)")
-                        onStatusEvent?.invoke("实时预览守护进程异常退出 ($detail)")
+                        onStatusEvent?.invoke("Live preview daemon exited unexpectedly ($detail)")
                     }
                 } catch (_: Throwable) {
                 }
@@ -177,7 +177,7 @@ class ProcessCameraPreviewStreamer(
         } catch (t: Throwable) {
             val detail = t.message ?: t.javaClass.simpleName
             Log.e(PackageNames.LOG_TAG, "CameraPreviewStreamer: failed to spawn preview daemon", t)
-            onStatusEvent?.invoke("实时预览进程启动失败：$detail")
+            onStatusEvent?.invoke("Failed to start live preview process: $detail")
         }
     }
 

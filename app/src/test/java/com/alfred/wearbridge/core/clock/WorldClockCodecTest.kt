@@ -14,8 +14,8 @@ class WorldClockCodecTest {
             BridgeWorldClockCity(
                 rowId = 1,
                 cityCode = "C236",
-                cityName = "东京",
-                countryName = "日本",
+                cityName = "Tōkyō",
+                countryName = "Nippon",
                 timeZoneId = "Asia/Tokyo",
                 latitude = 35.6762,
                 longitude = 139.6503,
@@ -44,7 +44,7 @@ class WorldClockCodecTest {
     @Test
     fun computeStableCityUniqueId_isDeterministicAndOutsideSamsungStaticRange() {
         val tokyo = BridgeWorldClockCity(1, "C236", "Tokyo", "Japan", "Asia/Tokyo")
-        val tokyoReordered = BridgeWorldClockCity(99, "C236", "东京", "日本", "Asia/Tokyo")
+        val tokyoReordered = BridgeWorldClockCity(99, "C236", "Tōkyō", "Nippon", "Asia/Tokyo")
         val london = BridgeWorldClockCity(2, "C044", "London", "UK", "Europe/London")
 
         val id1 = WorldClockCodec.computeStableCityUniqueId(tokyo)

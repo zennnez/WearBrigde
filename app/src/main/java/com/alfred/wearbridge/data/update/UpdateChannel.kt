@@ -14,13 +14,13 @@ enum class UpdateChannel(
 ) {
     STABLE(
         storageKey = "stable",
-        label = "正式版",
-        description = "仅接收稳定发布",
+        label = "Stable",
+        description = "Receive stable releases only",
     ),
     BETA(
         storageKey = "beta",
-        label = "测试版",
-        description = "可提前体验 Beta 预发布，正式版发布后自动升级",
+        label = "Beta",
+        description = "Try Beta pre-releases early and automatically upgrade when Stable releases arrive",
     ),
     ;
 

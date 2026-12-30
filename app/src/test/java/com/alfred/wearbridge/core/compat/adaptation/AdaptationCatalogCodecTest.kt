@@ -71,7 +71,7 @@ class AdaptationCatalogCodecTest {
                         "id": "shm_broken_155",
                         "matchPrefix": "1.5.5.",
                         "severity": "BLOCKING",
-                        "reason": "1.5.5 存在已知崩溃"
+                        "reason": "1.5.5 has a known crash"
                       }
                     ]
                   }
@@ -79,7 +79,7 @@ class AdaptationCatalogCodecTest {
                 {
                   "appId": "watch9_plugin",
                   "packageName": "com.samsung.wearable.watch9plugin",
-                  "displayName": "Galaxy Watch9 插件",
+                  "displayName": "Galaxy Watch9 Plugin",
                   "familyId": "galaxy_watch_plugin",
                   "category": "SAMSUNG_CORE",
                   "tier": "REQUIRED_FAMILY_ANY",

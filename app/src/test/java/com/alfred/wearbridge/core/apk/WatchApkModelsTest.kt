@@ -23,7 +23,7 @@ class WatchApkModelsTest {
     fun sanitizeFileNameFallsBackToPackageNameOrDefaultForNonAscii() {
         assertEquals(
             "com.example.watchapp.apk",
-            WatchApkFileNamePolicy.sanitizeFileName("中文安装包.apk", "com.example.watchapp"),
+            WatchApkFileNamePolicy.sanitizeFileName("αβγ.apk", "com.example.watchapp"),
         )
         assertEquals(
             "watch_app.apk",
@@ -62,10 +62,10 @@ class WatchApkModelsTest {
             ),
         )
 
-        assertEquals("正常关闭", WatchApkFileNamePolicy.formatChannelCloseReason(0, 0))
-        assertEquals("手表蓝牙连接已断开", WatchApkFileNamePolicy.formatChannelCloseReason(1, 0))
+        assertEquals("Closed normally", WatchApkFileNamePolicy.formatChannelCloseReason(0, 0))
+        assertEquals("Watch Bluetooth disconnected", WatchApkFileNamePolicy.formatChannelCloseReason(1, 0))
         assertEquals(
-            "连接超时（请确认手表在线且在附近），错误码 13",
+            "Connection timed out (ensure watch is online and nearby) (error code 13)",
             WatchApkFileNamePolicy.formatChannelCloseReason(4, 13),
         )
     }

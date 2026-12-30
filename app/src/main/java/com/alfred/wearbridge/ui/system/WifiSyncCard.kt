@@ -25,7 +25,7 @@ private val wifiSyncTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 /**
  * Aligned Root Wi-Fi password sync preference rows rendered inside the
- * "手表连接与系统集成" card on System Home.
+ * "Watch & System Integration" card on System Home.
  */
 @Composable
 fun WifiSyncInlineBlock(
@@ -39,16 +39,16 @@ fun WifiSyncInlineBlock(
     val canRoot = state.canRunRoot
 
     val syncStatusSummary = when {
-        !rootOk -> "读取系统已保存个人 Wi-Fi 需授予 Root 权限"
-        wifi.isSyncing -> "正在读取并推送个人 Wi-Fi 配置…"
+        !rootOk -> "Root access required to read saved personal Wi-Fi"
+        wifi.isSyncing -> "Reading and pushing personal Wi-Fi profiles…"
         wifi.lastSuccess != null -> {
             val base = wifi.lastResultText?.takeIf { it.isNotBlank() }
                 ?: if (wifi.lastSuccess == true && wifi.lastSyncedCount > 0) {
-                    "已同步 ${wifi.lastSyncedCount} 组网络"
+                    "Synced ${wifi.lastSyncedCount} networks"
                 } else if (wifi.lastSuccess == true) {
-                    "已完成同步"
+                    "Sync completed"
                 } else {
-                    "最近一次同步失败"
+                    "Last sync failed"
                 }
             if (wifi.lastSyncedAt > 0L) {
                 "${formatWifiSyncTime(wifi.lastSyncedAt)} · $base"
@@ -56,12 +56,12 @@ fun WifiSyncInlineBlock(
                 base
             }
         }
-        else -> "自动跳过企业网与热点，密码明文不落盘"
+        else -> "Skips enterprise & hotspot networks; passwords never written to disk"
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
         BridgeSwitchRow(
-            title = "Root Wi-Fi 密码同步",
+            title = "Root Wi-Fi Password Sync",
             summary = syncStatusSummary,
             summaryMaxLines = 1,
             checked = config.wifiConfigSyncEnabled,
@@ -73,8 +73,8 @@ fun WifiSyncInlineBlock(
         if (config.wifiConfigSyncEnabled) {
             CardDivider()
             BridgeActionRow(
-                title = if (wifi.isSyncing) "正在同步 Wi-Fi 配置…" else "立即同步 Wi-Fi 到手表",
-                summary = if (!rootOk) "需要 Root 权限" else null,
+                title = if (wifi.isSyncing) "Syncing Wi-Fi Profiles…" else "Sync Wi-Fi to Watch Now",
+                summary = if (!rootOk) "Requires Root" else null,
                 summaryMaxLines = 1,
                 enabled = canRoot && !wifi.isSyncing,
                 showChevron = !wifi.isSyncing,
@@ -101,7 +101,7 @@ fun WifiSyncCard(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
-        SectionHeader(title = "Root Wi-Fi 密码同步")
+        SectionHeader(title = "Root Wi-Fi Password Sync")
         Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
         SurfaceCard {
             WifiSyncInlineBlock(

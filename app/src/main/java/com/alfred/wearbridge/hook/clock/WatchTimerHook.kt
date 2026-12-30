@@ -250,7 +250,7 @@ internal object WatchTimerHook {
                             BridgeEmitter.sendStatus(
                                 appContext,
                                 StatusKind.ALARM_WATCH_TO_PHONE,
-                                "手表已关闭手机倒计时",
+                                "Watch dismissed phone timer",
                             )
                         }
                     }
@@ -268,7 +268,7 @@ internal object WatchTimerHook {
                         val ok = response?.getBoolean(ClockBridgeContract.EXTRA_OK, false) == true
                         val durationMs = response?.getLong(ClockBridgeContract.EXTRA_DURATION_MS, 0L) ?: 0L
                         val durationText = if (durationMs > 0L) {
-                            "（${TimerProtocolCodec.formatDurationLabel(durationMs)}）"
+                            " (${TimerProtocolCodec.formatDurationLabel(durationMs)})"
                         } else {
                             ""
                         }
@@ -277,7 +277,7 @@ internal object WatchTimerHook {
                             BridgeEmitter.sendStatus(
                                 appContext,
                                 StatusKind.ALARM_WATCH_TO_PHONE,
-                                "手表已重新开始手机倒计时$durationText",
+                                "Watch restarted phone timer$durationText",
                             )
                         }
                     }
@@ -356,7 +356,7 @@ internal object WatchTimerHook {
                     BridgeEmitter.sendStatus(
                         context,
                         StatusKind.ALARM_PHONE_TO_WATCH,
-                        "手机倒计时已取消，已清除手表实时卡片",
+                        "Phone timer canceled; cleared live watch card",
                     )
                 }
                 return@dispatchBroadcastAsync
@@ -379,11 +379,11 @@ internal object WatchTimerHook {
                         val dur = TimerProtocolCodec.formatDurationLabel(
                             state.durationMs.takeIf { it > 0L } ?: state.remainMs,
                         )
-                        "手机倒计时启动（$dur），已同步实时卡片到手表"
+                        "Phone timer started ($dur); synced live card to watch"
                     }
                     BridgeTimerState.STATE_PAUSE -> {
                         val rem = TimerProtocolCodec.formatDurationLabel(state.remainMs)
-                        "手机倒计时已暂停（剩余 $rem），已更新手表卡片"
+                        "Phone timer paused ($rem remaining); updated watch card"
                     }
                     else -> null
                 }
@@ -405,17 +405,17 @@ internal object WatchTimerHook {
                 ClockBridgeContract.CMD_TIMER_PAUSE -> Triple(
                     ClockBridgeContract.METHOD_TIMER_PAUSE,
                     ACTION_DESKCLOCK_PROVIDER_PAUSE,
-                    "手表已暂停手机倒计时",
+                    "Watch paused phone timer",
                 )
                 ClockBridgeContract.CMD_TIMER_RESUME -> Triple(
                     ClockBridgeContract.METHOD_TIMER_RESUME,
                     ACTION_DESKCLOCK_PROVIDER_RESUME,
-                    "手表已继续手机倒计时",
+                    "Watch resumed phone timer",
                 )
                 ClockBridgeContract.CMD_TIMER_CANCEL -> Triple(
                     ClockBridgeContract.METHOD_TIMER_CANCEL,
                     ACTION_DESKCLOCK_PROVIDER_CANCEL,
-                    "手表已取消手机倒计时",
+                    "Watch canceled phone timer",
                 )
                 else -> {
                     HookLog.e("unknown watch timer control command: '$cmd'")
@@ -614,10 +614,10 @@ internal object WatchTimerHook {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_TIMER_LIVE,
-                "WearBridge 实时倒计时同步",
+                "WearBridge Live Timer Sync",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "手机时钟启动倒计时后同步到手表显示实时倒计时卡片与快捷控制"
+                description = "Syncs active phone timers to the watch as live countdown cards with quick controls"
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
@@ -656,7 +656,7 @@ internal object WatchTimerHook {
                         BridgeEmitter.sendStatus(
                             context,
                             StatusKind.ALARM_PHONE_TO_WATCH,
-                            "手机倒计时响铃（$durationText），已推送到手表",
+                            "Phone timer ringing ($durationText); pushed to watch",
                         )
                     }
                 },
@@ -689,7 +689,7 @@ internal object WatchTimerHook {
                         BridgeEmitter.sendStatus(
                             context,
                             StatusKind.ALARM_PHONE_TO_WATCH,
-                            "手机倒计时已停止，已通知手表结束提醒",
+                            "Phone timer stopped; notified watch to end alert",
                         )
                     }
                 },

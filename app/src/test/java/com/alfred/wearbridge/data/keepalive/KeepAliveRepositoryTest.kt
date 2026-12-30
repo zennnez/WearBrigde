@@ -113,9 +113,9 @@ class KeepAliveRepositoryTest {
 
         assertTrue(result.ok)
         assertTrue(executedScript.contains("content://com.samsung.wearable.watchuniteplugin.provider"))
-        assertTrue(result.summary.contains("已加固 3 个目标"))
-        assertTrue(result.summary.contains("拉起 1 个插件"))
-        assertTrue(result.summary.contains("OOM -700：2 进程"))
+        assertTrue(result.summary.contains("Hardened 3 targets"))
+        assertTrue(result.summary.contains("revived 1 plugin"))
+        assertTrue(result.summary.contains("OOM -700: 2 processes"))
 
         val cached = repo.cachedState()
         assertEquals(1_700_000_000_000L, cached.lastRunAt)
@@ -127,7 +127,7 @@ class KeepAliveRepositoryTest {
     fun applyKeepAliveReportsPermanentFailureWhenRootDenied() {
         val prefs = FakePrefs()
         val repo = KeepAliveRepository(
-            shell = FakeShell { ShellResult(-1, "无法获取 Root：su denied") },
+            shell = FakeShell { ShellResult(-1, "Root unavailable: su denied") },
             prefsOverride = prefs,
             installedCheck = { it == PackageNames.PLUGIN },
             nowMs = { 1234L },

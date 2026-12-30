@@ -284,10 +284,10 @@ fun SegmentRail(
 }
 
 private val ChineseRefreshTexts = listOf(
-    "下拉刷新状态",
-    "松开立即刷新",
-    "正在刷新…",
-    "状态已更新",
+    "Pull to refresh",
+    "Release to refresh",
+    "Refreshing…",
+    "Updated",
 )
 
 /**

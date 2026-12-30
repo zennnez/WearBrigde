@@ -34,19 +34,19 @@ class UpdateInstaller(
 
     fun verifyApk(apkFile: File): ApkVerificationResult {
         if (!apkFile.isFile || apkFile.length() <= 0L) {
-            return ApkVerificationResult.Invalid("安装包不存在，请重新下载")
+            return ApkVerificationResult.Invalid("APK file does not exist; please download it again")
         }
         if (!UpdateDownloader.hasZipHeader(apkFile)) {
-            return ApkVerificationResult.Invalid("安装包格式无效，请重新下载")
+            return ApkVerificationResult.Invalid("Invalid APK format; please download it again")
         }
         val info = try {
             appContext.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
         } catch (_: Throwable) {
             null
-        } ?: return ApkVerificationResult.Invalid("安装包解析失败，文件可能已损坏")
+        } ?: return ApkVerificationResult.Invalid("Failed to parse APK; the file may be corrupted")
 
         if (info.packageName != appContext.packageName) {
-            return ApkVerificationResult.Invalid("安装包应用标识不匹配（${info.packageName}）")
+            return ApkVerificationResult.Invalid("APK package name mismatch (${info.packageName})")
         }
         return ApkVerificationResult.Valid(
             versionName = info.versionName,

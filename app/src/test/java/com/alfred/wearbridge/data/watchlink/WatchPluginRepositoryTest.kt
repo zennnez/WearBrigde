@@ -277,7 +277,7 @@ class WatchPluginRepositoryTest {
         repo.onMessage(
             nodeId = "watch-1",
             path = WatchLinkProtocol.PATH_RESULT,
-            data = buildResult(sessionKey, "cmd-1", WatchPluginCommand.UNLOCK_SLEEP_APNEA, true, "睡眠呼吸暂停已解锁", "已写入配置", "details", "phone_nonce_0001", "watch_nonce_0001", clock.now),
+            data = buildResult(sessionKey, "cmd-1", WatchPluginCommand.UNLOCK_SLEEP_APNEA, true, "Sleep apnea unlocked", "Config written", "details", "phone_nonce_0001", "watch_nonce_0001", clock.now),
         )
         assertNotNull(repo.state.value.lastResult)
 
@@ -302,7 +302,7 @@ class WatchPluginRepositoryTest {
             clock = clock,
             dispatcher = dispatcher,
             transport = transport,
-            integrity = ApkSignatureVerifier.VerificationResult.Failed("APK 文件内容摘要校验失败"),
+            integrity = ApkSignatureVerifier.VerificationResult.Failed("APK digest verification failed"),
         )
 
         tamperedRepo.onMessage("watch-1", WatchLinkProtocol.PATH_HELLO, buildHello(ts = clock.now))
@@ -339,18 +339,18 @@ class WatchPluginRepositoryTest {
         val otherCreds = WatchLinkAuth.Credentials("f".repeat(64), testAuthKeyHex)
         repo.onMessage("evil", WatchLinkProtocol.PATH_HELLO, buildHello(creds = otherCreds, ts = clock.now))
         assertFalse(repo.state.value.connected)
-        assertTrue(repo.state.value.securityError!!.contains("签名指纹"))
+        assertTrue(repo.state.value.securityError!!.contains("signing fingerprint"))
 
         // 3. Same cert but wrong build-time authKey (repackaged/different private key)
         val wrongKeyCreds = WatchLinkAuth.Credentials(testCert, "f".repeat(64))
         repo.onMessage("evil", WatchLinkProtocol.PATH_HELLO, buildHello(creds = wrongKeyCreds, ts = clock.now))
         assertFalse(repo.state.value.connected)
-        assertTrue(repo.state.value.securityError!!.contains("身份签名校验失败"))
+        assertTrue(repo.state.value.securityError!!.contains("identity signature verification failed"))
 
         // 4. Stale timestamp (> 5 min old)
         repo.onMessage("evil", WatchLinkProtocol.PATH_HELLO, buildHello(ts = clock.now - WatchLinkAuth.MAX_CLOCK_SKEW_MS - 1_000L))
         assertFalse(repo.state.value.connected)
-        assertTrue(repo.state.value.securityError!!.contains("时间戳"))
+        assertTrue(repo.state.value.securityError!!.contains("timestamp"))
     }
 
     @Test
@@ -387,15 +387,15 @@ class WatchPluginRepositoryTest {
         repo.onMessage(
             "watch-1",
             WatchLinkProtocol.PATH_RESULT,
-            buildResult(sessionKey, "cmd-1", WatchPluginCommand.UNLOCK_SLEEP_APNEA, true, "完成", "ok", "report", "phone_nonce_0001", "watch_nonce_0001", clock.now),
+            buildResult(sessionKey, "cmd-1", WatchPluginCommand.UNLOCK_SLEEP_APNEA, true, "Done", "ok", "report", "phone_nonce_0001", "watch_nonce_0001", clock.now),
         )
         assertFalse(repo.state.value.executing)
-        assertEquals("完成", repo.state.value.lastResult?.title)
+        assertEquals("Done", repo.state.value.lastResult?.title)
 
         repo.onMessage(
             "watch-1",
             WatchLinkProtocol.PATH_PROGRESS,
-            buildProgress(sessionKey, "cmd-1", WatchPluginCommand.UNLOCK_SLEEP_APNEA, 2, "迟到的日志", "phone_nonce_0001", "watch_nonce_0001", clock.now),
+            buildProgress(sessionKey, "cmd-1", WatchPluginCommand.UNLOCK_SLEEP_APNEA, 2, "Late log", "phone_nonce_0001", "watch_nonce_0001", clock.now),
         )
         assertFalse(repo.state.value.executing)
         assertNull(repo.state.value.activeCommandId)
@@ -415,14 +415,14 @@ class WatchPluginRepositoryTest {
         repo.onMessage(
             "watch-1",
             WatchLinkProtocol.PATH_PROGRESS,
-            buildProgress(sessionKey, "cmd-1", WatchPluginCommand.UNLOCK_SLEEP_APNEA, 1, "步骤 2/5", "phone_nonce_0001", "watch_nonce_0001", clock.now),
+            buildProgress(sessionKey, "cmd-1", WatchPluginCommand.UNLOCK_SLEEP_APNEA, 1, "Step 2/5", "phone_nonce_0001", "watch_nonce_0001", clock.now),
         )
         // Executing commands tolerate brief Data Layer stalls longer than the idle timeout.
         dispatcher.advanceAndRunDue(WatchLinkProtocol.OFFLINE_TIMEOUT_MS + 4_000L)
 
         assertTrue(repo.state.value.connected)
         assertTrue(repo.state.value.executing)
-        assertEquals(listOf("步骤 2/5"), repo.state.value.progressLines)
+        assertEquals(listOf("Step 2/5"), repo.state.value.progressLines)
 
         dispatcher.advanceAndRunDue(WatchLinkProtocol.EXECUTING_OFFLINE_TIMEOUT_MS + 2_000L)
         assertFalse(repo.state.value.connected)

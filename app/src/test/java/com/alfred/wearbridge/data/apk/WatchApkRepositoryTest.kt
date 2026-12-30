@@ -77,11 +77,11 @@ class WatchApkRepositoryTest {
             appName = null,
             packageName = null,
             fileName = null,
-            detail = "正在通过蓝牙通道发送…",
+            detail = "Sending over Bluetooth channel…",
             timeMs = 21_000L,
         )
         assertEquals("Watch Demo", repo.currentStatus().lastAppName)
-        assertEquals("正在通过蓝牙通道发送…", repo.currentStatus().lastMessage)
+        assertEquals("Sending over Bluetooth channel…", repo.currentStatus().lastMessage)
 
         // Plugin reports completion
         repo.recordPluginResult(
@@ -91,14 +91,14 @@ class WatchApkRepositoryTest {
             appName = "Watch Demo",
             packageName = "com.example.watchdemo",
             fileName = "watch_demo.apk",
-            detail = "已推送至手表，请在手表屏幕点击「安装」",
+            detail = "Pushed to watch. Tap \"Install\" on the watch screen.",
             timeMs = 25_000L,
         )
         val done = repo.currentStatus()
         assertEquals(WatchApkPushStage.SENT, done.stage)
         assertEquals(true, done.lastSuccess)
         assertEquals(25_000L, done.lastAtMs)
-        assertEquals("已推送至手表，请在手表屏幕点击「安装」", done.lastMessage)
+        assertEquals("Pushed to watch. Tap \"Install\" on the watch screen.", done.lastMessage)
     }
 
     @Test
@@ -152,7 +152,7 @@ class WatchApkRepositoryTest {
             appName = sampleApk.displayName,
             packageName = sampleApk.packageName,
             fileName = sampleApk.stagedFileName,
-            detail = "未检测到已连接的手表，请先确认 Galaxy Wearable 已连接手表",
+            detail = "No connected watch detected. Make sure your watch is connected in Galaxy Wearable.",
             timeMs = 50_100L,
             sourcePlugin = waterPlugin,
             pushId = pushId,
@@ -170,7 +170,7 @@ class WatchApkRepositoryTest {
             appName = sampleApk.displayName,
             packageName = sampleApk.packageName,
             fileName = sampleApk.stagedFileName,
-            detail = "正在推送「Watch Demo」…",
+            detail = "Pushing \"Watch Demo\"…",
             timeMs = 50_200L,
             sourcePlugin = unitePlugin,
             pushId = pushId,
@@ -185,7 +185,7 @@ class WatchApkRepositoryTest {
             appName = sampleApk.displayName,
             packageName = sampleApk.packageName,
             fileName = sampleApk.stagedFileName,
-            detail = "「Watch Demo」已推送至手表",
+            detail = "\"Watch Demo\" pushed to watch",
             timeMs = 55_000L,
             sourcePlugin = unitePlugin,
             pushId = pushId,
@@ -218,7 +218,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "正在通过蓝牙通道传输…",
+                detail = "Transferring over Bluetooth channel…",
                 timeMs = 60_100L,
                 sourcePlugin = unitePlugin,
                 pushId = pushId,
@@ -235,7 +235,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "未检测到已连接的手表，请先确认 Galaxy Wearable 已连接手表",
+                detail = "No connected watch detected. Make sure your watch is connected in Galaxy Wearable.",
                 timeMs = 60_200L,
                 sourcePlugin = waterPlugin,
                 pushId = pushId,
@@ -252,7 +252,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "蓝牙推送「Watch Demo」失败：连接超时",
+                detail = "Bluetooth push for \"Watch Demo\" failed: connection timed out",
                 timeMs = 65_000L,
                 sourcePlugin = unitePlugin,
                 pushId = pushId,
@@ -260,7 +260,7 @@ class WatchApkRepositoryTest {
         )
         assertEquals(WatchApkPushStage.FAILED, repo.currentStatus().stage)
         assertEquals(false, repo.currentStatus().lastSuccess)
-        assertEquals("蓝牙推送「Watch Demo」失败：连接超时", repo.currentStatus().lastMessage)
+        assertEquals("Bluetooth push for \"Watch Demo\" failed: connection timed out", repo.currentStatus().lastMessage)
     }
 
     @Test
@@ -286,7 +286,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "未检测到已连接的手表，请先确认 Galaxy Wearable 已连接手表",
+                detail = "No connected watch detected. Make sure your watch is connected in Galaxy Wearable.",
                 timeMs = 70_100L,
                 sourcePlugin = waterPlugin,
                 pushId = pushId,
@@ -302,7 +302,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "手表插件伴侣服务尚未初始化，请先打开一次 Galaxy Wearable 后重试",
+                detail = "Watch plugin companion service is not initialized yet. Open Galaxy Wearable once and try again.",
                 timeMs = 70_200L,
                 sourcePlugin = unitePlugin,
                 pushId = pushId,
@@ -311,7 +311,7 @@ class WatchApkRepositoryTest {
         assertEquals(WatchApkPushStage.FAILED, repo.currentStatus().stage)
         assertEquals(false, repo.currentStatus().lastSuccess)
         assertEquals(
-            "手表插件伴侣服务尚未初始化，请先打开一次 Galaxy Wearable 后重试",
+            "Watch plugin companion service is not initialized yet. Open Galaxy Wearable once and try again.",
             repo.currentStatus().lastMessage,
         )
     }
@@ -340,7 +340,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "未检测到已连接的手表，请先确认 Galaxy Wearable 已连接手表",
+                detail = "No connected watch detected. Make sure your watch is connected in Galaxy Wearable.",
                 timeMs = 80_100L,
                 sourcePlugin = waterPlugin,
                 pushId = firstPushId,
@@ -363,7 +363,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "过期回传",
+                detail = "Stale callback",
                 timeMs = 81_000L,
                 sourcePlugin = unitePlugin,
                 pushId = firstPushId,
@@ -395,7 +395,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "手表插件无法读取或暂存安装包，请重新选择 APK 文件",
+                detail = "Watch plugin could not read or stage the APK. Please select the APK file again.",
                 timeMs = 90_100L,
                 sourcePlugin = watch7Plugin,
                 pushId = pushId,
@@ -405,7 +405,7 @@ class WatchApkRepositoryTest {
         val ackMsg = repo.buildAckTimeoutMessage(pushId)
         assertTrue(
             "Expected concrete watch7plugin error first, got: $ackMsg",
-            ackMsg.startsWith("watch7plugin：手表插件无法读取或暂存安装包"),
+            ackMsg.startsWith("watch7plugin: Watch plugin could not read or stage the APK"),
         )
         assertTrue(ackMsg.contains("waterplugin"))
     }
@@ -435,7 +435,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "当前手表插件不支持原生 APK 推送接口",
+                detail = "Current watch plugin does not support the native APK push interface",
                 timeMs = 95_100L,
                 sourcePlugin = watch7Plugin,
                 pushId = pushId,
@@ -449,7 +449,7 @@ class WatchApkRepositoryTest {
                 appName = sampleApk.displayName,
                 packageName = sampleApk.packageName,
                 fileName = sampleApk.stagedFileName,
-                detail = "手表插件无法读取或暂存安装包，请重新选择 APK 文件",
+                detail = "Watch plugin could not read or stage the APK. Please select the APK file again.",
                 timeMs = 95_200L,
                 sourcePlugin = unitePlugin,
                 pushId = pushId,
@@ -459,7 +459,7 @@ class WatchApkRepositoryTest {
         val ackMsg = repo.buildAckTimeoutMessage(pushId)
         assertTrue(
             "Expected higher-priority watchuniteplugin error first, got: $ackMsg",
-            ackMsg.startsWith("watchuniteplugin：手表插件无法读取或暂存安装包"),
+            ackMsg.startsWith("watchuniteplugin: Watch plugin could not read or stage the APK"),
         )
         assertTrue(ackMsg.contains("waterplugin"))
     }

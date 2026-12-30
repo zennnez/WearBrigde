@@ -22,24 +22,24 @@ import top.yukonga.miuix.kmp.basic.ScrollBehavior
 
 /** Legacy secondary module enum retained for route compatibility with [WearBridgeAppRoot]. */
 enum class EcologyModule(val title: String) {
-    WEARABLE_UNLOCK("Galaxy Wearable 与手表插件"),
-    HEALTH_UNLOCK("三星健康与健康监测器"),
-    SPAY_UNLOCK("三星智能卡"),
-    HEALTH_BRIDGE("健康数据桥接"),
-    COMPANION_TOOLS("手表生态工具"),
-    WATCH_PLUGIN("手表插件"),
+    WEARABLE_UNLOCK("Galaxy Wearable & Watch Plugin"),
+    HEALTH_UNLOCK("Samsung Health & Health Monitor"),
+    SPAY_UNLOCK("Samsung Pay"),
+    HEALTH_BRIDGE("Health Data Bridge"),
+    COMPANION_TOOLS("Watch Companion Tools"),
+    WATCH_PLUGIN("Watch Plugin"),
 }
 
 private enum class EcologySegment(val label: String) {
-    UNLOCK("生态解锁"),
-    HEALTH("健康桥接"),
-    TOOLS("工具与插件"),
+    UNLOCK("Unlock"),
+    HEALTH("Health Bridge"),
+    TOOLS("Tools & Plugin"),
 }
 
 /**
- * Ecosystem & Health ("生态与健康") workbench:
- * - On Xiaomi ROMs (or when `com.mi.health` is installed): 3 segments (`生态解锁`, `健康桥接`, `工具与插件`)
- * - On non-Xiaomi ROMs without `com.mi.health`: 2 segments (`生态解锁`, `工具与插件`), completely hiding Health Bridge.
+ * Ecosystem & Health workbench:
+ * - On Xiaomi ROMs (or when `com.mi.health` is installed): 3 segments (`Unlock`, `Health Bridge`, `Tools & Plugin`)
+ * - On non-Xiaomi ROMs without `com.mi.health`: 2 segments (`Unlock`, `Tools & Plugin`), completely hiding Health Bridge.
  */
 @Composable
 fun ExtensionsScreen(

@@ -81,7 +81,7 @@ fun ApkCompatDetailSheet(
 
     WindowBottomSheet(
         show = show && pkg != null,
-        title = pkg?.let { "${it.displayName} · Hook 兼容诊断" },
+        title = pkg?.let { "${it.displayName} · Hook Compatibility" },
         onDismissRequest = onDismiss,
     ) {
         if (pkg != null) {
@@ -129,13 +129,13 @@ fun ApkCompatDetailSheet(
                     }
                     when (pkg.inLspScope) {
                         true -> StatusPill(
-                            text = "作用域已勾选",
+                            text = "In Scope",
                             contentColor = colors.onSuccessContainer,
                             containerColor = colors.successContainer,
                         )
 
                         false -> StatusPill(
-                            text = "未勾选作用域",
+                            text = "Not in Scope",
                             contentColor = colors.onWarningContainer,
                             containerColor = colors.warningContainer,
                         )
@@ -144,7 +144,7 @@ fun ApkCompatDetailSheet(
                     }
                     if (pkg.scannedAtMs > 0L) {
                         StatusPill(
-                            text = "扫描 ${formatCompatTime(pkg.scannedAtMs)}",
+                            text = "Scanned ${formatCompatTime(pkg.scannedAtMs)}",
                             contentColor = colors.inkTertiary,
                             containerColor = colors.well,
                         )
@@ -153,19 +153,19 @@ fun ApkCompatDetailSheet(
 
                 when (pkg.scanFallbackReason) {
                     ScanFallbackReason.DEX_STRIPPED_APK -> InlineCallout(
-                        text = "系统预编译 APK，已使用运行期反射验证",
+                        text = "System pre-compiled APK; using runtime reflection verification",
                         tone = CalloutTone.INFO,
                         icon = MiuixIcons.Info,
                     )
 
                     ScanFallbackReason.APK_UNREADABLE -> InlineCallout(
-                        text = "APK 无法直读，已退回反射验证（Root 可静态扫描）",
+                        text = "APK unreadable; fell back to reflection (Root enables static scan)",
                         tone = CalloutTone.WARNING,
                         icon = MiuixIcons.Info,
                     )
 
                     ScanFallbackReason.DEXKIT_INIT_ERROR -> InlineCallout(
-                        text = "静态扫描异常，已退回运行期反射验证",
+                        text = "Static scan failed; fell back to runtime reflection verification",
                         tone = CalloutTone.WARNING,
                         icon = MiuixIcons.Info,
                     )
@@ -178,7 +178,7 @@ fun ApkCompatDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     ActionChip(
-                        text = if (pkg.isScanning) "扫描中…" else "重新扫描",
+                        text = if (pkg.isScanning) "Scanning…" else "Rescan",
                         icon = MiuixIcons.Refresh,
                         prominent = true,
                         enabled = !pkg.isScanning,
@@ -187,26 +187,26 @@ fun ApkCompatDetailSheet(
                     )
                     if (pkg.inLspScope == false && isModuleActive) {
                         ActionChip(
-                            text = "请求作用域",
+                            text = "Request Scope",
                             accentColor = colors.warning,
                             onClick = { onAction(AppUiAction.RequestLspScope(pkg.packageName)) },
                         )
                     }
                     if (canRunRoot) {
                         ActionChip(
-                            text = "重启应用",
+                            text = "Restart App",
                             accentColor = colors.inkSecondary,
                             onClick = { onAction(AppUiAction.RestartTargetPackage(pkg.packageName)) },
                         )
                     }
                     ActionChip(
-                        text = "导出诊断",
+                        text = "Export Diagnostics",
                         icon = MiuixIcons.Share,
                         accentColor = colors.inkSecondary,
                         onClick = { onAction(AppUiAction.ExportCompatDiagnostics(pkg.packageName)) },
                     )
                     ActionChip(
-                        text = "复制摘要",
+                        text = "Copy Summary",
                         icon = MiuixIcons.Copy,
                         accentColor = colors.inkSecondary,
                         onClick = { onAction(AppUiAction.CopyCompatDiagnosticsSummary(pkg.packageName)) },
@@ -219,7 +219,7 @@ fun ApkCompatDetailSheet(
                 )
 
                 Text(
-                    text = "Hook 单元详情（${pkg.units.size}）",
+                    text = "Hook Units (${pkg.units.size})",
                     style = type.sectionHeader,
                     color = colors.inkSecondary,
                     maxLines = 1,
@@ -228,7 +228,7 @@ fun ApkCompatDetailSheet(
                 )
                 if (pkg.units.isEmpty()) {
                     Text(
-                        text = "暂未注册声明式扫描单元",
+                        text = "No declarative scan units registered",
                         style = type.cardSummary,
                         color = colors.inkSecondary,
                         maxLines = 1,
@@ -260,7 +260,7 @@ fun ApkCompatDetailSheet(
                         color = colors.divider,
                     )
                     Text(
-                        text = "最近运行期异常（${pkg.recentFaults.size}）",
+                        text = "Recent Runtime Faults (${pkg.recentFaults.size})",
                         style = type.sectionHeader,
                         color = colors.danger,
                         maxLines = 1,
@@ -305,7 +305,7 @@ fun ApkCompatDetailSheet(
                                     )
                                     if (fault.payload.tripped) {
                                         MicroBadge(
-                                            text = "已熔断",
+                                            text = "Tripped",
                                             contentColor = colors.onDangerContainer,
                                             containerColor = colors.danger.copy(alpha = 0.16f),
                                         )
@@ -341,9 +341,9 @@ fun ApkCompatDetailSheet(
 
     ConfirmDialog(
         show = pendingForceEnableUnit != null && pkg != null,
-        title = "开启安全探测覆盖 (FORCE_ENABLE)？",
-        summary = "仅用于开发与新版本适配测试：将绕过熔断状态与降级拦截；若静态符号缺失仅尝试安全运行时探测，绝不会盲目 Hook 空目标。重启目标应用后生效。",
-        confirmText = "确认开启",
+        title = "Enable Safe Probe Override (FORCE_ENABLE)?",
+        summary = "For development and new-version testing only: bypasses circuit-breaker and degradation blocks. If static symbols are missing, only safe runtime probing is attempted without blindly hooking null targets. Takes effect after restarting the target app.",
+        confirmText = "Confirm Enable",
         onConfirm = {
             val targetUnit = pendingForceEnableUnit
             val targetPkg = pkg?.packageName
@@ -425,7 +425,7 @@ internal fun UnitCompatFlatCard(
             )
             Icon(
                 imageVector = if (expanded) MiuixIcons.ExpandLess else MiuixIcons.ExpandMore,
-                contentDescription = if (expanded) "收起" else "展开",
+                contentDescription = if (expanded) "Collapse" else "Expand",
                 modifier = Modifier.size(16.dp),
                 tint = colors.inkTertiary,
             )
@@ -439,14 +439,14 @@ internal fun UnitCompatFlatCard(
             ) {
                 unit.override?.let { ov ->
                     MicroBadge(
-                        text = "覆盖：${ov.name}",
+                        text = "Override: ${ov.name}",
                         contentColor = colors.onWarningContainer,
                         containerColor = colors.warningContainer,
                     )
                 }
                 unit.runtimeObservation?.let { obs ->
                     MicroBadge(
-                        text = "运行态：${obs.installedHooks} hooks (${obs.elapsedMs}ms)",
+                        text = "Runtime: ${obs.installedHooks} hooks (${obs.elapsedMs}ms)",
                         contentColor = colors.inkSecondary,
                         containerColor = colors.card,
                     )
@@ -485,9 +485,9 @@ internal fun UnitCompatFlatCard(
                         }
                         val strategyName = rec.strategyUsed?.name?.lowercase() ?: "none"
                         val statusTag = when (rec.status) {
-                            PointResolveStatus.RESOLVED -> "$strategyName · 正常"
-                            PointResolveStatus.RUNTIME_DEFERRED -> "runtime · 延迟"
-                            PointResolveStatus.MISSING_OPTIONAL -> "可选缺失"
+                            PointResolveStatus.RESOLVED -> "$strategyName · OK"
+                            PointResolveStatus.RUNTIME_DEFERRED -> "runtime · deferred"
+                            PointResolveStatus.MISSING_OPTIONAL -> "optional missing"
                             else -> rec.status.name
                         }
                         val memberSummary = rec.members.firstOrNull()?.let { m ->
@@ -563,7 +563,7 @@ internal fun UnitCompatFlatCard(
                 ) {
                     if (isTripped) {
                         ActionChip(
-                            text = "重置熔断并重试",
+                            text = "Reset Breaker & Retry",
                             prominent = true,
                             accentColor = colors.warning,
                             onClick = onResetBreaker,
@@ -571,13 +571,13 @@ internal fun UnitCompatFlatCard(
                     }
                     if (unit.override != null) {
                         ActionChip(
-                            text = "恢复自动策略",
+                            text = "Restore Auto Policy",
                             accentColor = colors.primary,
                             onClick = { onSetOverride(null) },
                         )
                     }
                     ActionChip(
-                        text = if (showAdvanced) "收起高级控制" else "高级控制",
+                        text = if (showAdvanced) "Hide Advanced" else "Advanced",
                         icon = if (showAdvanced) MiuixIcons.ExpandLess else MiuixIcons.ExpandMore,
                         accentColor = colors.inkSecondary,
                         onClick = { showAdvanced = !showAdvanced },
@@ -592,14 +592,14 @@ internal fun UnitCompatFlatCard(
                     ) {
                         if (unit.override != UnitOverride.FORCE_DISABLE) {
                             ActionChip(
-                                text = "强制禁用",
+                                text = "Force Disable",
                                 accentColor = colors.danger,
                                 onClick = { onSetOverride(UnitOverride.FORCE_DISABLE) },
                             )
                         }
                         if (unit.override != UnitOverride.FORCE_ENABLE) {
                             ActionChip(
-                                text = "强制探测覆盖",
+                                text = "Force Probe Override",
                                 accentColor = colors.warning,
                                 onClick = { onSetOverride(UnitOverride.FORCE_ENABLE) },
                             )

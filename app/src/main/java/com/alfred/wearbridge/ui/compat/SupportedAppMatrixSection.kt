@@ -58,9 +58,9 @@ import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.icon.extended.Share
 
 private enum class AdaptationFilter(val label: String) {
-    ALL("全部"),
-    ISSUES("需处理"),
-    INSTALLED("仅已安装"),
+    ALL("All"),
+    ISSUES("Issues"),
+    INSTALLED("Installed"),
 }
 
 /**
@@ -90,9 +90,9 @@ fun SupportedAppMatrixSection(
     val installedTotal = visibleAll.count { it.installed }
 
     val filterTabs = listOf(
-        "全部 (${adaptation.totalCount})",
-        if (issueTotal > 0) "需处理 ($issueTotal)" else "需处理",
-        "已安装 ($installedTotal)",
+        "All (${adaptation.totalCount})",
+        if (issueTotal > 0) "Issues ($issueTotal)" else "Issues",
+        "Installed ($installedTotal)",
     )
 
     fun matchesFilter(eval: AppAdaptationEvaluation): Boolean = when (selectedFilter) {
@@ -133,9 +133,9 @@ fun SupportedAppMatrixSection(
             SurfaceCard(contentPadding = PaddingValues(16.dp)) {
                 Text(
                     text = when (selectedFilter) {
-                        AdaptationFilter.ISSUES -> "当前所有可见软件均已完成适配，暂无待处理项"
-                        AdaptationFilter.INSTALLED -> "暂未检测到已安装的适配软件"
-                        AdaptationFilter.ALL -> "正在加载软件适配范围清单…"
+                        AdaptationFilter.ISSUES -> "All visible apps are adapted with no pending issues"
+                        AdaptationFilter.INSTALLED -> "No installed supported apps detected"
+                        AdaptationFilter.ALL -> "Loading supported app adaptation list…"
                     },
                     style = type.cardSummary,
                     color = colors.inkSecondary,
@@ -147,16 +147,16 @@ fun SupportedAppMatrixSection(
         if (primaryPlugins.isNotEmpty()) {
             val installedCount = installedPlugins.size
             val badgeText = when {
-                installedCount > 0 -> "已装 $installedCount 款"
-                else -> "缺少必需插件"
+                installedCount > 0 -> "$installedCount Installed"
+                else -> "Required Plugin Missing"
             }
             val badgeFg = if (installedCount > 0) colors.onSuccessContainer else colors.onDangerContainer
             val badgeBg = if (installedCount > 0) colors.successContainer else colors.dangerContainer
 
             Column {
                 SectionHeader(
-                    title = "手表插件（必需 · 任选其一）",
-                    subtitle = "按手表型号安装对应一代插件并在 LSPosed 勾选作用域",
+                    title = "Watch Plugin (Required · Choose One)",
+                    subtitle = "Install the plugin matching your watch model and check its scope in LSPosed",
                     badgeText = badgeText,
                     badgeContentColor = badgeFg,
                     badgeContainerColor = badgeBg,
@@ -192,9 +192,9 @@ fun SupportedAppMatrixSection(
                         ) {
                             Text(
                                 text = if (expandSiblingPlugins) {
-                                    "收起其他支持的手表插件（${siblingPlugins.size} 款）"
+                                    "Hide Other Supported Watch Plugins (${siblingPlugins.size})"
                                 } else {
-                                    "查看其他支持的手表插件（${siblingPlugins.size} 款）"
+                                    "Show Other Supported Watch Plugins (${siblingPlugins.size})"
                                 },
                                 modifier = Modifier.weight(1f),
                                 style = type.label,
@@ -237,9 +237,9 @@ fun SupportedAppMatrixSection(
             val installedInGroup = samsungGroup.count { it.installed }
             Column {
                 SectionHeader(
-                    title = "三星穿戴生态与手表伴侣",
-                    subtitle = "主控应用与按需功能解锁组件，点按任意项查看版本要求",
-                    badgeText = "$installedInGroup/${samsungGroup.size} 已装",
+                    title = "Samsung Ecosystem & Watch Companion",
+                    subtitle = "Core apps and optional feature unlockers — tap any item for version requirements",
+                    badgeText = "$installedInGroup/${samsungGroup.size} Installed",
                     badgeContentColor = colors.inkSecondary,
                     badgeContainerColor = colors.well,
                 )
@@ -265,13 +265,13 @@ fun SupportedAppMatrixSection(
             val installedInGroup = systemOemGroup.count { it.installed }
             Column {
                 SectionHeader(
-                    title = "系统联动与可选扩展",
+                    title = "System Integrations & Optional Extensions",
                     subtitle = if (adaptation.romProfile.isXiaomiRom) {
-                        "系统服务与本机适用的联动组件"
+                        "System services and integration components for this device"
                     } else {
-                        "仅展示当前系统适用的系统服务与已装扩展"
+                        "Showing only system services and installed extensions applicable to this ROM"
                     },
-                    badgeText = "$installedInGroup/${systemOemGroup.size} 已装",
+                    badgeText = "$installedInGroup/${systemOemGroup.size} Installed",
                     badgeContentColor = colors.inkSecondary,
                     badgeContainerColor = colors.well,
                 )
@@ -306,7 +306,7 @@ fun SupportedAppMatrixSection(
                             tint = colors.primary,
                         )
                         Text(
-                            text = "无需额外安装说明",
+                            text = "No Extra Installation Notes",
                             style = type.label.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.inkPrimary,
                         )
@@ -340,7 +340,7 @@ fun SupportedAppMatrixSection(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 ActionChip(
-                    text = if (hookCompat.isScanningAny) "扫描中…" else "重新扫描字节码",
+                    text = if (hookCompat.isScanningAny) "Scanning…" else "Rescan Bytecode",
                     icon = MiuixIcons.Refresh,
                     prominent = true,
                     enabled = !hookCompat.isScanningAny,
@@ -348,13 +348,13 @@ fun SupportedAppMatrixSection(
                     onClick = { onAction(AppUiAction.ScanAllCompat(force = true)) },
                 )
                 ActionChip(
-                    text = "导出诊断报告",
+                    text = "Export Report",
                     icon = MiuixIcons.Share,
                     accentColor = colors.inkSecondary,
                     onClick = { onAction(AppUiAction.ExportCompatDiagnostics(null)) },
                 )
                 ActionChip(
-                    text = "复制摘要",
+                    text = "Copy Summary",
                     icon = MiuixIcons.Copy,
                     accentColor = colors.inkSecondary,
                     onClick = { onAction(AppUiAction.CopyCompatDiagnosticsSummary(null)) },
@@ -363,7 +363,7 @@ fun SupportedAppMatrixSection(
             if (adaptation.catalogVersion.isNotBlank()) {
                 CardDivider()
                 Text(
-                    text = "适配基线版本 ${adaptation.catalogVersion} · 点按任意软件查看详细版本范围与三层检验",
+                    text = "Adaptation baseline v${adaptation.catalogVersion} · Tap any app for version range & 3-layer checks",
                     style = type.caption,
                     color = colors.inkTertiary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -413,16 +413,16 @@ fun SetupCoreAppsCard(
 
     val issueCount = items.count { isActionableState(it.state) }
     val (badgeText, badgeFg, badgeBg) = when {
-        hookCompat.isScanningAny -> Triple("扫描中…", colors.onPrimaryContainer, colors.primaryContainer)
-        issueCount > 0 -> Triple("$issueCount 项待处理", colors.onWarningContainer, colors.warningContainer)
-        items.isNotEmpty() -> Triple("状态良好", colors.onSuccessContainer, colors.successContainer)
-        else -> Triple("待检测", colors.inkSecondary, colors.well)
+        hookCompat.isScanningAny -> Triple("Scanning…", colors.onPrimaryContainer, colors.primaryContainer)
+        issueCount > 0 -> Triple("$issueCount Issues", colors.onWarningContainer, colors.warningContainer)
+        items.isNotEmpty() -> Triple("Good", colors.onSuccessContainer, colors.successContainer)
+        else -> Triple("Pending", colors.inkSecondary, colors.well)
     }
 
     Column(modifier = modifier) {
         SectionHeader(
-            title = "核心软件与适配状态",
-            subtitle = "点按任意条目查看适配版本范围与排障操作",
+            title = "Core Apps & Adaptation Status",
+            subtitle = "Tap any item for supported version range & troubleshooting",
             badgeText = badgeText,
             badgeContentColor = badgeFg,
             badgeContainerColor = badgeBg,
@@ -431,7 +431,7 @@ fun SetupCoreAppsCard(
         SurfaceCard {
             if (items.isEmpty()) {
                 Text(
-                    text = "正在加载软件适配清单…",
+                    text = "Loading app adaptation list…",
                     style = type.cardSummary,
                     color = colors.inkSecondary,
                     modifier = Modifier.padding(16.dp),
@@ -477,11 +477,11 @@ private fun SupportedAppRow(
 
     val installedText = when {
         spec.platform == HostPlatform.WEAR_OS && evaluation.state == AppAdaptationState.WATCH_NOT_CONNECTED ->
-            evaluation.installedVersionName?.takeIf { it.isNotBlank() }?.let { "上次 v$it" } ?: "未连手表"
+            evaluation.installedVersionName?.takeIf { it.isNotBlank() }?.let { "Last v$it" } ?: "Disconnected"
         evaluation.installed && !evaluation.installedVersionName.isNullOrBlank() ->
-            "已装 v${evaluation.installedVersionName}"
-        evaluation.installed -> "已安装"
-        else -> "未安装"
+            "Installed v${evaluation.installedVersionName}"
+        evaluation.installed -> "Installed"
+        else -> "Not Installed"
     }
 
     val versionTagColor = when (evaluation.versionMatchStatus) {
@@ -494,10 +494,10 @@ private fun SupportedAppRow(
     }
 
     val tierTag = when (spec.tier) {
-        RequirementTier.REQUIRED -> "必需"
-        RequirementTier.REQUIRED_FAMILY_ANY -> "任选其一"
-        RequirementTier.ROM_ENHANCEMENT -> "系统增强"
-        RequirementTier.INFO_REFERENCE -> "参考"
+        RequirementTier.REQUIRED -> "Required"
+        RequirementTier.REQUIRED_FAMILY_ANY -> "Pick One"
+        RequirementTier.ROM_ENHANCEMENT -> "ROM Extra"
+        RequirementTier.INFO_REFERENCE -> "Reference"
         RequirementTier.FEATURE_OPTIONAL -> null
     }
 
@@ -589,7 +589,7 @@ private fun SupportedAppRow(
                         .background(colors.divider),
                 )
                 Text(
-                    text = "适配 $rangeText",
+                    text = "Supported $rangeText",
                     modifier = Modifier.weight(1f),
                     style = type.monoMeta,
                     color = colors.inkSecondary,
@@ -646,7 +646,7 @@ private fun SupportedAppRow(
                 }
                 if (showQuickScope) {
                     ActionChip(
-                        text = "请求作用域",
+                        text = "Request Scope",
                         accentColor = colors.warning,
                         onClick = onRequestScope,
                     )
@@ -678,98 +678,98 @@ internal fun adaptationStatePillStyle(
     val colors = WearBridgeTheme.colors
     return when (state) {
         AppAdaptationState.COMPATIBLE_VERIFIED -> CompatPillStyle(
-            label = if (requiresLsposedScope) "完全适配" else "版本适配",
+            label = if (requiresLsposedScope) "Compatible" else "Version OK",
             fg = colors.onSuccessContainer,
             bg = colors.successContainer,
             dot = colors.success,
         )
 
         AppAdaptationState.COMPATIBLE_BEYOND_TESTED -> CompatPillStyle(
-            label = "超测可用",
+            label = "Untested New",
             fg = colors.onTealContainer,
             bg = colors.tealContainer,
             dot = colors.teal,
         )
 
         AppAdaptationState.COMPATIBLE_DEGRADED -> CompatPillStyle(
-            label = "部分降级",
+            label = "Degraded",
             fg = colors.onWarningContainer,
             bg = colors.warningContainer,
             dot = colors.warning,
         )
 
         AppAdaptationState.PENDING_VERIFICATION -> CompatPillStyle(
-            label = "待扫描",
+            label = "Pending Scan",
             fg = colors.onPrimaryContainer,
             bg = colors.primaryContainer,
             dot = colors.primary,
         )
 
         AppAdaptationState.MISSING_LSPOSED_SCOPE -> CompatPillStyle(
-            label = "待勾作用域",
+            label = "Needs Scope",
             fg = colors.onWarningContainer,
             bg = colors.warningContainer,
             dot = colors.warning,
         )
 
         AppAdaptationState.UNSUPPORTED_VARIANT -> CompatPillStyle(
-            label = "非适配版",
+            label = "Unsupported",
             fg = colors.onWarningContainer,
             bg = colors.warningContainer,
             dot = colors.warning,
         )
 
         AppAdaptationState.INCOMPATIBLE_VERSION -> CompatPillStyle(
-            label = "版本不兼容",
+            label = "Version Mismatch",
             fg = colors.onDangerContainer,
             bg = colors.dangerContainer,
             dot = colors.danger,
         )
 
         AppAdaptationState.INCOMPATIBLE_BYTECODE -> CompatPillStyle(
-            label = "字节码不兼容",
+            label = "Bytecode Mismatch",
             fg = colors.onDangerContainer,
             bg = colors.dangerContainer,
             dot = colors.danger,
         )
 
         AppAdaptationState.RUNTIME_CIRCUIT_OPEN -> CompatPillStyle(
-            label = "异常熔断",
+            label = "Tripped",
             fg = colors.onDangerContainer,
             bg = colors.dangerContainer,
             dot = colors.danger,
         )
 
         AppAdaptationState.NOT_INSTALLED_REQUIRED -> CompatPillStyle(
-            label = "缺少必需",
+            label = "Missing Required",
             fg = colors.onDangerContainer,
             bg = colors.dangerContainer,
             dot = colors.danger,
         )
 
         AppAdaptationState.WATCH_NOT_CONNECTED -> CompatPillStyle(
-            label = "未连手表",
+            label = "Disconnected",
             fg = colors.inkSecondary,
             bg = colors.well,
             dot = null,
         )
 
         AppAdaptationState.NOT_INSTALLED_OPTIONAL -> CompatPillStyle(
-            label = "未安装",
+            label = "Not Installed",
             fg = colors.inkTertiary,
             bg = colors.well,
             dot = null,
         )
 
         AppAdaptationState.NOT_INSTALLED_SIBLING -> CompatPillStyle(
-            label = "其他型号",
+            label = "Other Model",
             fg = colors.inkTertiary,
             bg = colors.well,
             dot = null,
         )
 
         AppAdaptationState.NOT_APPLICABLE_ROM -> CompatPillStyle(
-            label = "不适用",
+            label = "N/A",
             fg = colors.inkTertiary,
             bg = colors.well,
             dot = null,
@@ -779,27 +779,27 @@ internal fun adaptationStatePillStyle(
 
 /** Human-readable display labels for `affectedFeatureIds` declared in `supported_apps_v1.json`. */
 internal fun adaptationFeatureLabel(featureId: String): String = when (featureId) {
-    "wearable_device_unlock" -> "穿戴设备与智能卡解锁"
-    "camera_controller" -> "手表遥控相机"
-    "sleep_dnd_sync" -> "双向睡眠与勿扰联动"
-    "watch_telemetry" -> "手表电量与佩戴遥测"
-    "wifi_sync" -> "Root Wi-Fi 密码同步"
-    "calendar_enhance" -> "日历日程增强"
-    "voice_recorder_enhance" -> "手表录音高速传输"
-    "voice_recorder_mi_import" -> "录音自动导入小米录音机"
-    "shealth_region_unlock" -> "三星健康地区解锁"
-    "shealth_advanced_unlock" -> "三星健康进阶功能"
-    "health_bridge" -> "21 类健康数据桥接"
-    "shm_region_unlock" -> "ECG / 血压地区解锁"
-    "shm_age_gate_unlock" -> "SHM 解除 22 岁限制"
-    "spay_update_bypass" -> "智能卡跳过更新检测"
-    "spay_account_fix" -> "智能卡国行账号修复"
-    "watchlink_toolkit" -> "手表端特权工具箱"
-    "watch_silent_apk_install" -> "手表免点击静默装 APK"
-    "watch_bt_battery_broadcast" -> "系统蓝牙电量显示"
-    "watch_device_center_bridge" -> "HyperOS 融合设备中心"
-    "alarm_sync" -> "闹钟双向同步"
-    "timer_sync" -> "倒计时双向同步"
-    "world_clock_sync" -> "世界时钟同步"
+    "wearable_device_unlock" -> "Wearable & Samsung Pay Unlock"
+    "camera_controller" -> "Watch Remote Camera"
+    "sleep_dnd_sync" -> "2-Way Sleep & DND Sync"
+    "watch_telemetry" -> "Watch Battery & Wear Telemetry"
+    "wifi_sync" -> "Root Wi-Fi Password Sync"
+    "calendar_enhance" -> "Calendar Event Boost"
+    "voice_recorder_enhance" -> "High-Speed Watch Recording Transfer"
+    "voice_recorder_mi_import" -> "Auto-Import to Mi Recorder"
+    "shealth_region_unlock" -> "Samsung Health Region Unlock"
+    "shealth_advanced_unlock" -> "Samsung Health Advanced Features"
+    "health_bridge" -> "21-Category Health Bridge"
+    "shm_region_unlock" -> "ECG / BP Region Unlock"
+    "shm_age_gate_unlock" -> "SHM Bypass Age 22 Gate"
+    "spay_update_bypass" -> "Samsung Pay Update Bypass"
+    "spay_account_fix" -> "Samsung Pay CN Account Fix"
+    "watchlink_toolkit" -> "Watch Privileged Toolkit"
+    "watch_silent_apk_install" -> "Silent Watch APK Install"
+    "watch_bt_battery_broadcast" -> "System Bluetooth Battery Display"
+    "watch_device_center_bridge" -> "HyperOS Device Center"
+    "alarm_sync" -> "2-Way Alarm Sync"
+    "timer_sync" -> "2-Way Timer Sync"
+    "world_clock_sync" -> "World Clock Sync"
     else -> featureId
 }

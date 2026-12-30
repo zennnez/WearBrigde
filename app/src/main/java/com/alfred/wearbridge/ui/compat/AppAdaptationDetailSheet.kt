@@ -135,7 +135,7 @@ fun AppAdaptationDetailSheet(
                     )
                     Icon(
                         imageVector = MiuixIcons.Copy,
-                        contentDescription = "复制包名",
+                        contentDescription = "Copy package name",
                         modifier = Modifier.size(13.dp),
                         tint = colors.inkTertiary,
                     )
@@ -168,7 +168,7 @@ fun AppAdaptationDetailSheet(
                     }
                     if (pkgSummary != null && pkgSummary.scannedAtMs > 0L) {
                         StatusPill(
-                            text = "扫描 ${formatCompatTime(pkgSummary.scannedAtMs)}",
+                            text = "Scanned ${formatCompatTime(pkgSummary.scannedAtMs)}",
                             contentColor = colors.inkTertiary,
                             containerColor = colors.well,
                         )
@@ -198,18 +198,18 @@ fun AppAdaptationDetailSheet(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = if (isPhoneApp) "当前已装版本" else "手表端版本",
+                                text = if (isPhoneApp) "Installed Version" else "Watch Version",
                                 style = type.caption,
                                 color = colors.inkTertiary,
                             )
                             val installedHeadline = when {
                                 !isPhoneApp && evaluation.state == AppAdaptationState.WATCH_NOT_CONNECTED ->
                                     evaluation.installedVersionName?.takeIf { it.isNotBlank() }
-                                        ?.let { "v$it（离线）" } ?: "未连接"
+                                        ?.let { "v$it (Offline)" } ?: "Disconnected"
                                 evaluation.installed && !evaluation.installedVersionName.isNullOrBlank() ->
                                     "v${evaluation.installedVersionName}"
-                                evaluation.installed -> "已安装"
-                                else -> "未安装"
+                                evaluation.installed -> "Installed"
+                                else -> "Not Installed"
                             }
                             Text(
                                 text = installedHeadline,
@@ -240,7 +240,7 @@ fun AppAdaptationDetailSheet(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = "适配版本范围",
+                                text = "Supported Range",
                                 style = type.caption,
                                 color = colors.inkTertiary,
                             )
@@ -254,8 +254,8 @@ fun AppAdaptationDetailSheet(
                             if (minStr != null || maxStr != null) {
                                 Text(
                                     text = buildList {
-                                        if (minStr != null) add("最低 $minStr")
-                                        if (maxStr != null) add("已测上限 $maxStr")
+                                        if (minStr != null) add("Min $minStr")
+                                        if (maxStr != null) add("Tested Max $maxStr")
                                     }.joinToString(" · "),
                                     style = type.monoMeta,
                                     color = colors.inkSecondary,
@@ -273,17 +273,17 @@ fun AppAdaptationDetailSheet(
 
                     // Three-layer verification breakdown
                     VerificationLayerRow(
-                        layer = "① 版本与变体",
+                        layer = "① Version & Variant",
                         summary = evaluation.layer1Summary,
                     )
                     Spacer(Modifier.height(6.dp))
                     VerificationLayerRow(
-                        layer = "② 字节码扫描",
+                        layer = "② Bytecode Scan",
                         summary = evaluation.layer2Summary,
                     )
                     Spacer(Modifier.height(6.dp))
                     VerificationLayerRow(
-                        layer = "③ 作用域与运行态",
+                        layer = "③ Scope & Runtime",
                         summary = evaluation.layer3Summary,
                     )
                 }
@@ -311,19 +311,19 @@ fun AppAdaptationDetailSheet(
 
                 when (pkgSummary?.scanFallbackReason) {
                     ScanFallbackReason.DEX_STRIPPED_APK -> InlineCallout(
-                        text = "系统预编译 APK，已采用运行期反射验证",
+                        text = "System pre-compiled APK; using runtime reflection verification",
                         tone = CalloutTone.INFO,
                         icon = MiuixIcons.Info,
                     )
 
                     ScanFallbackReason.APK_UNREADABLE -> InlineCallout(
-                        text = "APK 无法直读，已退回反射验证（授予 Root 可静态扫描）",
+                        text = "APK unreadable; fell back to reflection (grant Root for static scan)",
                         tone = CalloutTone.WARNING,
                         icon = MiuixIcons.Info,
                     )
 
                     ScanFallbackReason.DEXKIT_INIT_ERROR -> InlineCallout(
-                        text = "静态扫描异常，已退回运行期反射验证",
+                        text = "Static scan failed; fell back to runtime reflection verification",
                         tone = CalloutTone.WARNING,
                         icon = MiuixIcons.Info,
                     )
@@ -338,7 +338,7 @@ fun AppAdaptationDetailSheet(
                         contentPadding = PaddingValues(12.dp),
                     ) {
                         Text(
-                            text = "版本说明与注意事项",
+                            text = "Version Notes & Precautions",
                             style = type.label.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.inkPrimary,
                         )
@@ -347,7 +347,7 @@ fun AppAdaptationDetailSheet(
                             addAll(evaluation.activeNotes)
                             if (evaluation.activeNotes.isEmpty()) {
                                 activeRange.denylist.forEach { rule ->
-                                    val tag = if (rule.severity == RuleSeverity.BLOCKING) "不兼容" else "降级提示"
+                                    val tag = if (rule.severity == RuleSeverity.BLOCKING) "Incompatible" else "Degraded"
                                     add("[$tag] ${rule.reason}")
                                 }
                             }
@@ -372,7 +372,7 @@ fun AppAdaptationDetailSheet(
                         evaluation.state != AppAdaptationState.UNSUPPORTED_VARIANT
                     ) {
                         ActionChip(
-                            text = if (pkgSummary?.isScanning == true) "扫描中…" else "重新扫描",
+                            text = if (pkgSummary?.isScanning == true) "Scanning…" else "Rescan",
                             icon = MiuixIcons.Refresh,
                             prominent = true,
                             enabled = pkgSummary?.isScanning != true,
@@ -385,7 +385,7 @@ fun AppAdaptationDetailSheet(
 
                     if (RemediationAction.REQUEST_LSP_SCOPE in actions && isModuleActive) {
                         ActionChip(
-                            text = "请求作用域",
+                            text = "Request Scope",
                             prominent = true,
                             accentColor = colors.warning,
                             onClick = { onAction(AppUiAction.RequestLspScope(spec.packageName)) },
@@ -394,7 +394,7 @@ fun AppAdaptationDetailSheet(
 
                     if (RemediationAction.REMOVE_LSP_SCOPE in actions && canRunRoot) {
                         ActionChip(
-                            text = "打开 LSPosed 取消勾选",
+                            text = "Open LSPosed to Uncheck",
                             prominent = true,
                             accentColor = colors.warning,
                             onClick = { onAction(AppUiAction.OpenLsposedManager) },
@@ -403,7 +403,7 @@ fun AppAdaptationDetailSheet(
 
                     if (RemediationAction.REPAIR_SPAY_DB in actions && canRunRoot) {
                         ActionChip(
-                            text = "修复 5.x 数据库",
+                            text = "Repair 5.x DB",
                             accentColor = colors.warning,
                             onClick = { showSpayRepairConfirm = true },
                         )
@@ -411,7 +411,7 @@ fun AppAdaptationDetailSheet(
 
                     if (RemediationAction.OPEN_WATCH_PLUGIN in actions) {
                         ActionChip(
-                            text = "前往手表插件",
+                            text = "Go to Watch Plugin",
                             prominent = true,
                             accentColor = colors.primary,
                             onClick = {
@@ -423,7 +423,7 @@ fun AppAdaptationDetailSheet(
 
                     if (isPhoneApp && (!evaluation.installed || RemediationAction.OPEN_STORE in actions)) {
                         ActionChip(
-                            text = if (evaluation.installed) "前往应用商店更新" else "前往应用商店安装",
+                            text = if (evaluation.installed) "Update in Store" else "Install from Store",
                             prominent = !evaluation.installed,
                             accentColor = colors.primary,
                             onClick = { onAction(AppUiAction.OpenStore(spec.packageName)) },
@@ -432,7 +432,7 @@ fun AppAdaptationDetailSheet(
 
                     if (isPhoneApp && evaluation.installed) {
                         ActionChip(
-                            text = "应用信息",
+                            text = "App Info",
                             accentColor = colors.inkSecondary,
                             onClick = { onAction(AppUiAction.OpenAppInfo(spec.packageName)) },
                         )
@@ -440,7 +440,7 @@ fun AppAdaptationDetailSheet(
 
                     if (isPhoneApp && evaluation.installed && spec.requiresLsposedScope && canRunRoot) {
                         ActionChip(
-                            text = "重启应用",
+                            text = "Restart App",
                             accentColor = colors.inkSecondary,
                             onClick = { onAction(AppUiAction.RestartTargetPackage(spec.packageName)) },
                         )
@@ -448,13 +448,13 @@ fun AppAdaptationDetailSheet(
 
                     if (isPhoneApp && spec.requiresLsposedScope) {
                         ActionChip(
-                            text = "导出诊断",
+                            text = "Export Diagnostics",
                             icon = MiuixIcons.Share,
                             accentColor = colors.inkSecondary,
                             onClick = { onAction(AppUiAction.ExportCompatDiagnostics(spec.packageName)) },
                         )
                         ActionChip(
-                            text = "复制摘要",
+                            text = "Copy Summary",
                             icon = MiuixIcons.Copy,
                             accentColor = colors.inkSecondary,
                             onClick = { onAction(AppUiAction.CopyCompatDiagnosticsSummary(spec.packageName)) },
@@ -472,7 +472,7 @@ fun AppAdaptationDetailSheet(
                         color = colors.divider,
                     )
                     Text(
-                        text = "承载与受影响功能（${visibleFeatures.size}）",
+                        text = "Supported & Affected Features (${visibleFeatures.size})",
                         style = type.sectionHeader,
                         color = colors.inkSecondary,
                     )
@@ -505,21 +505,21 @@ fun AppAdaptationDetailSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "底层 Hook 单元诊断（${pkgSummary.units.size}）",
+                            text = "Hook Unit Diagnostics (${pkgSummary.units.size})",
                             modifier = Modifier.weight(1f),
                             style = type.sectionHeader,
                             color = colors.inkSecondary,
                         )
                         if (pkgSummary.recentFaults.isNotEmpty()) {
                             MicroBadge(
-                                text = "${pkgSummary.recentFaults.size} 条异常",
+                                text = "${pkgSummary.recentFaults.size} Faults",
                                 contentColor = colors.onDangerContainer,
                                 containerColor = colors.dangerContainer,
                             )
                         }
                         Icon(
                             imageVector = if (showHookUnits) MiuixIcons.ExpandLess else MiuixIcons.ExpandMore,
-                            contentDescription = if (showHookUnits) "收起" else "展开",
+                            contentDescription = if (showHookUnits) "Collapse" else "Expand",
                             modifier = Modifier.size(16.dp),
                             tint = colors.inkTertiary,
                         )
@@ -569,7 +569,7 @@ fun AppAdaptationDetailSheet(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = "最近运行期异常（${pkgSummary.recentFaults.size}）",
+                                        text = "Recent Runtime Faults (${pkgSummary.recentFaults.size})",
                                         style = type.label.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.onDangerContainer,
                                     )
@@ -618,9 +618,9 @@ fun AppAdaptationDetailSheet(
 
     ConfirmDialog(
         show = pendingForceEnableUnit != null && pkgSummary != null,
-        title = "开启安全探测覆盖 (FORCE_ENABLE)？",
-        summary = "仅用于开发与新版本适配测试：将绕过熔断状态与降级拦截；若静态符号缺失仅尝试安全运行时探测，绝不会盲目 Hook 空目标。重启目标应用后生效。",
-        confirmText = "确认开启",
+        title = "Enable Safe Probe Override (FORCE_ENABLE)?",
+        summary = "For development and new-version testing only: bypasses circuit-breaker and degradation blocks. If static symbols are missing, only safe runtime probing is attempted without blindly hooking null targets. Takes effect after restarting the target app.",
+        confirmText = "Confirm Enable",
         onConfirm = {
             val targetUnit = pendingForceEnableUnit
             val targetPkg = pkgSummary?.packageName
@@ -634,9 +634,9 @@ fun AppAdaptationDetailSheet(
 
     ConfirmDialog(
         show = showSpayRepairConfirm,
-        title = "修复三星智能卡数据库？",
-        summary = "将停止三星智能卡进程并为 spay.db 补建 inbox_message 表，修复降级或覆盖安装 5.x 后的启动闪退。已有卡片与账号数据会被保留。",
-        confirmText = "开始修复",
+        title = "Repair Samsung Pay Database?",
+        summary = "Stops Samsung Pay and creates the missing inbox_message table in spay.db to fix startup crashes after downgrading or installing 5.x. Existing cards and account data are preserved.",
+        confirmText = "Start Repair",
         onConfirm = {
             showSpayRepairConfirm = false
             onAction(AppUiAction.RepairSpayDatabase)

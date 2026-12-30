@@ -20,9 +20,9 @@ import com.alfred.wearbridge.ui.theme.WearBridgeTokens
 
 private val SuppressWindowOptions = SyncConfig.SUPPRESS_WINDOW_CHOICES.map { ms ->
     val label = if (ms <= 0L) {
-        "不过滤"
+        "Off"
     } else {
-        "${ms / 1000} 秒"
+        "${ms / 1000}s"
     }
     ChoiceOption(ms, label)
 }
@@ -41,15 +41,15 @@ fun PhoneToWatchCard(
     val colors = WearBridgeTheme.colors
 
     Column(modifier = modifier) {
-        SectionHeader(title = "手机到手表")
+        SectionHeader(title = "Phone to Watch")
         Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
         SurfaceCard {
             CompatAwareSwitchPreference(
-                title = "手机勿扰同步到手表",
+                title = "Sync Phone DND to Watch",
                 summary = if (rootGranted) {
-                    "手机切换勿扰时反向同步至手表"
+                    "Reverse-sync DND to the watch when toggled on the phone"
                 } else {
-                    "首次开启后请手动强行停止并重开手表插件"
+                    "After enabling for the first time, force-stop and reopen the watch plugin"
                 },
                 checked = config.phoneDndToWatch,
                 hookCompat = hookCompat,
@@ -61,7 +61,7 @@ fun PhoneToWatchCard(
             )
             CardDivider()
             ChoiceChipsRow(
-                title = "回声过滤窗口",
+                title = "Echo Suppression Window",
                 summary = null,
                 options = SuppressWindowOptions,
                 selected = config.suppressWindowMs,
@@ -74,8 +74,8 @@ fun PhoneToWatchCard(
             if (rootGranted) {
                 CardDivider()
                 BridgeActionRow(
-                    title = "重启手表插件",
-                    summary = "首次开启反向同步后重启插件生效",
+                    title = "Restart Watch Plugin",
+                    summary = "Restart the plugin after enabling reverse sync for the first time",
                     summaryMaxLines = 1,
                     enabled = canRunRoot,
                     onClick = { onAction(AppUiAction.RestartPlugin) },

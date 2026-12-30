@@ -62,7 +62,7 @@ class AlarmProtocolMapperTest {
         val payload = AlarmProtocolMapper.toSamsung(alarm, nowMs = 1_797_300_000_000L)
 
         assertEquals(2, payload.alarmId)
-        assertEquals("法定工作日", payload.alarmName)
+        assertEquals("Legal Workday", payload.alarmName)
         assertEquals(820, payload.alarmTime)
         assertEquals(-1, payload.bedtimeAlarmTime)
         assertEquals(1, payload.enable)
@@ -87,14 +87,14 @@ class AlarmProtocolMapperTest {
             daysOfWeek = AlarmProtocolMapper.XIAOMI_LEGAL_WORK_DAY,
             alertTime = 0L,
             enabled = false,
-            label = "早起跑步",
+            label = "Morning run",
             vibrate = false,
             silent = true,
             snoozeMinutes = 5,
             snoozeRepeatCount = 5,
         )
         val payload = AlarmProtocolMapper.toSamsung(alarm, nowMs = 100L)
-        assertEquals("早起跑步", payload.alarmName)
+        assertEquals("Morning run", payload.alarmName)
         assertEquals(0, payload.enable)
         assertEquals(-1L, payload.alertTime)
         assertEquals(0, payload.alarmSoundType)
@@ -112,7 +112,7 @@ class AlarmProtocolMapperTest {
             daysOfWeek = AlarmProtocolMapper.XIAOMI_NO_DAY,
             alertTime = triggerMs,
             enabled = true,
-            label = "晨会",
+            label = "Morning standup",
             vibrate = true,
             silent = false,
             snoozeMinutes = 10,
@@ -120,7 +120,7 @@ class AlarmProtocolMapperTest {
         )
         val payload = AlarmProtocolMapper.toSamsung(alarm, nowMs = triggerMs)
         assertEquals(9, payload.alarmId)
-        assertEquals("晨会", payload.alarmName)
+        assertEquals("Morning standup", payload.alarmName)
         assertEquals(730, payload.alarmTime)
         assertEquals(1, payload.enable)
         assertEquals(triggerMs, payload.alertTime)

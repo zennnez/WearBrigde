@@ -70,27 +70,27 @@ class WatchLinkProtocolTest {
     }
 
     @Test
-    fun parseProgressAndResult_decodeEscapedCjkContentAndAuthFields() {
+    fun parseProgressAndResult_decodeEscapedContentAndAuthFields() {
         val progress = WatchLinkProtocol.parseProgress(
-            """{"v":2,"id":"id-1","cmd":"UNLOCK_SLEEP_APNEA","seq":3,"line":"步骤 1/5: 写入 \"ApneaSharedPreference.xml\"\n下一行","pn":"pn1","wn":"wn1","ts":1000,"sig":"sig1"}""",
+            """{"v":2,"id":"id-1","cmd":"UNLOCK_SLEEP_APNEA","seq":3,"line":"Step 1/5: writing \"ApneaSharedPreference.xml\"\nnext line","pn":"pn1","wn":"wn1","ts":1000,"sig":"sig1"}""",
         )
         assertNotNull(progress)
         assertEquals(2, progress!!.version)
         assertEquals(3, progress.seq)
         assertEquals("id-1", progress.id)
         assertEquals(WatchPluginCommand.UNLOCK_SLEEP_APNEA, progress.cmd)
-        assertEquals("步骤 1/5: 写入 \"ApneaSharedPreference.xml\"\n下一行", progress.line)
+        assertEquals("Step 1/5: writing \"ApneaSharedPreference.xml\"\nnext line", progress.line)
         assertEquals("sig1", progress.sig)
 
         val result = WatchLinkProtocol.parseResult(
-            """{"v":2,"id":"id-1","cmd":"UNLOCK_SLEEP_APNEA","ok":true,"title":"睡眠呼吸暂停已解锁","summary":"VERSION_1_AND_2","text":"line1\nline2","pn":"pn1","wn":"wn1","ts":2000,"sig":"sig2"}""",
+            """{"v":2,"id":"id-1","cmd":"UNLOCK_SLEEP_APNEA","ok":true,"title":"Sleep apnea unlocked","summary":"VERSION_1_AND_2","text":"line1\nline2","pn":"pn1","wn":"wn1","ts":2000,"sig":"sig2"}""",
         )
         assertNotNull(result)
         assertEquals(2, result!!.version)
         assertEquals("id-1", result.id)
         assertEquals(WatchPluginCommand.UNLOCK_SLEEP_APNEA, result.cmd)
         assertTrue(result.ok)
-        assertEquals("睡眠呼吸暂停已解锁", result.title)
+        assertEquals("Sleep apnea unlocked", result.title)
         assertEquals("VERSION_1_AND_2", result.summary)
         assertEquals("line1\nline2", result.text)
         assertEquals("sig2", result.sig)

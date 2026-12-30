@@ -68,9 +68,9 @@ import top.yukonga.miuix.kmp.icon.extended.Refresh
  *
  * Presents:
  * - HyperOS readiness progress card (`readyCount / totalCount`) with emerald progress bar
- * - 3 structured requirement groups (`1. 核心前提`, `2. 勿扰权限通道`, `3. 后台防冻结`)
+ * - 3 structured requirement groups (`1. Core Environment`, `2. DND Control`, `3. Background Optimization`)
  * - Installed target APK compatibility summary & 11-package LSPosed scope guidance
- * - Compact bottom action bar (`Root 一键修复` + `完成返回` / `开始使用`)
+ * - Compact bottom action bar (`Root One-Tap Fix` + `Done` / `Get Started`)
  */
 @Composable
 fun SetupScreen(
@@ -102,14 +102,14 @@ fun SetupScreen(
     Scaffold(
         topBar = {
             SmallTopAppBar(
-                title = if (reviewing) "权限向导" else "环境配置",
+                title = if (reviewing) "Setup Wizard" else "Environment Setup",
                 color = colors.canvas,
                 navigationIcon = {
                     if (reviewing) {
                         IconButton(onClick = onComplete) {
                             Icon(
                                 imageVector = MiuixIcons.Back,
-                                contentDescription = "返回",
+                                contentDescription = "Back",
                                 modifier = Modifier.size(22.dp),
                                 tint = colors.inkPrimary,
                             )
@@ -120,7 +120,7 @@ fun SetupScreen(
                     IconButton(onClick = { onAction(AppUiAction.RefreshEnvironment) }) {
                         Icon(
                             imageVector = MiuixIcons.Refresh,
-                            contentDescription = "重新检查",
+                            contentDescription = "Recheck",
                             modifier = Modifier.size(21.dp),
                             tint = colors.inkPrimary,
                         )
@@ -157,21 +157,21 @@ fun SetupScreen(
                     ) {
                         if (state.isRootGranted && !report.allOk) {
                             TextButton(
-                                text = if (state.busyTask != null) "修复中…" else "Root 一键修复",
+                                text = if (state.busyTask != null) "Fixing…" else "Root One-Tap Fix",
                                 onClick = { onAction(AppUiAction.FixAllWithRoot) },
                                 enabled = state.canRunRoot,
                                 modifier = Modifier.weight(1f),
                             )
                         } else if (!reviewing && !report.requiredOk) {
                             TextButton(
-                                text = "暂时跳过",
+                                text = "Skip for Now",
                                 onClick = { showSkipConfirm = true },
                                 modifier = Modifier.weight(0.9f),
                             )
                         }
 
                         TextButton(
-                            text = if (reviewing) "完成返回" else "开始使用",
+                            text = if (reviewing) "Done" else "Get Started",
                             onClick = onComplete,
                             enabled = reviewing || report.requiredOk,
                             colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -189,7 +189,7 @@ fun SetupScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "暂时跳过，稍后在系统页配置",
+                                text = "Skip for now, configure later in System",
                                 style = type.caption,
                                 color = colors.inkTertiary,
                                 maxLines = 1,
@@ -255,14 +255,14 @@ fun SetupScreen(
                                 )
                                 if (report.isChecked) {
                                     StatusPill(
-                                        text = "${report.readyCount}/${report.totalCount} 项已就绪",
+                                        text = "${report.readyCount}/${report.totalCount} Ready",
                                         contentColor = heroPillFg,
                                         containerColor = heroPillBg,
                                         dotColor = heroAccent,
                                     )
                                 } else {
                                     StatusPill(
-                                        text = "检测中…",
+                                        text = "Checking…",
                                         contentColor = colors.inkSecondary,
                                         containerColor = colors.well,
                                     )
@@ -271,9 +271,9 @@ fun SetupScreen(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = if (state.showHealthBridge) {
-                                    "为非三星手机补全 Galaxy Watch 双向联动、21 类健康桥接、穿戴解锁与 Root 守护。"
+                                    "Full Galaxy Watch bidirectional sync, 21-category health bridge, ecosystem unlocks, and Root keep-alive for non-Samsung phones."
                                 } else {
-                                    "为非三星安卓手机补全 Galaxy Watch 双向联动、穿戴生态解锁、实用工具与 Root 守护。"
+                                    "Full Galaxy Watch bidirectional sync, wearable ecosystem unlocks, companion tools, and Root keep-alive for non-Samsung Android phones."
                                 },
                                 style = type.cardSummary,
                                 color = colors.inkSecondary,
@@ -307,9 +307,9 @@ fun SetupScreen(
                 val requiredItems = CheckItem.entries.filter { it.required }
                 val allRequiredOk = requiredItems.all { report[it] == true }
                 CheckGroupCard(
-                    title = "核心运行环境",
+                    title = "Core Environment",
                     subtitle = null,
-                    badgeText = if (allRequiredOk) "已就绪" else "必需",
+                    badgeText = if (allRequiredOk) "Ready" else "Required",
                     badgeOk = allRequiredOk,
                     badgeCritical = !allRequiredOk,
                     items = requiredItems,
@@ -322,9 +322,9 @@ fun SetupScreen(
             // Group 2: DND permission channels (either satisfies)
             item(key = "group_dnd") {
                 CheckGroupCard(
-                    title = "勿扰控制权限",
-                    subtitle = "主链路与备用链路满足其一即可",
-                    badgeText = if (report.dndOk) "已就绪" else "二选一",
+                    title = "DND Control Permission",
+                    subtitle = "Either primary or fallback channel satisfies this requirement",
+                    badgeText = if (report.dndOk) "Ready" else "Either",
                     badgeOk = report.dndOk,
                     items = listOf(CheckItem.DND_PLUGIN, CheckItem.DND_APP),
                     report = report,
@@ -338,9 +338,9 @@ fun SetupScreen(
                 val batteryAll = report[CheckItem.BATTERY_PLUGIN] == true &&
                     report[CheckItem.BATTERY_APP] == true
                 CheckGroupCard(
-                    title = "后台省电优化",
+                    title = "Background Optimization",
                     subtitle = null,
-                    badgeText = if (batteryAll) "已优化" else "建议配置",
+                    badgeText = if (batteryAll) "Optimized" else "Recommended",
                     badgeOk = batteryAll,
                     items = listOf(CheckItem.BATTERY_PLUGIN, CheckItem.BATTERY_APP),
                     report = report,
@@ -374,15 +374,15 @@ fun SetupScreen(
             // Dynamic ROM-aware LSPosed scope guidance callout
             item(key = "scope_hint") {
                 val optionalScopes = buildList {
-                    if (state.hasAdaptedClock) add("小米时钟")
-                    add("三星健康")
-                    add("健康监测器")
-                    add("智能卡")
-                    if (state.showHealthBridge) add("小米运动健康")
-                    add("系统蓝牙")
-                }.joinToString("、")
+                    if (state.hasAdaptedClock) add("Xiaomi Clock")
+                    add("Samsung Health")
+                    add("Health Monitor")
+                    add("Samsung Pay")
+                    if (state.showHealthBridge) add("Mi Fitness")
+                    add("System Bluetooth")
+                }.joinToString(", ")
                 InlineCallout(
-                    text = "请在 LSPosed 勾选当前手表插件（${report.pluginPackage}），并按需勾选$optionalScopes，修改后重启手机生效。",
+                    text = "In LSPosed, enable the current watch plugin (${report.pluginPackage}) and optionally $optionalScopes, then reboot your phone.",
                     tone = CalloutTone.INFO,
                     icon = MiuixIcons.Info,
                 )
@@ -392,9 +392,9 @@ fun SetupScreen(
 
     ConfirmDialog(
         show = showSkipConfirm,
-        title = "跳过环境检查？",
-        summary = "核心必需项未通过时，自动同步可能不会生效。你随时可以在「系统 -> 运行环境与兼容」或总览页顶栏盾牌重新打开本页。",
-        confirmText = "仍然跳过",
+        title = "Skip environment check?",
+        summary = "Auto-sync may not work if required items are missing. You can reopen this wizard anytime from \"System -> Environment & Compatibility\" or the shield icon on Overview.",
+        confirmText = "Skip Anyway",
         onConfirm = {
             showSkipConfirm = false
             onComplete()
@@ -447,13 +447,13 @@ private fun CheckGroupCard(
                 val rootMissing = item.needsRoot && report[CheckItem.ROOT] != true
                 val detail = when {
                     item == CheckItem.PLUGIN && report.pluginVersion != null ->
-                        "已安装 ${report.pluginVersion}（${report.pluginPackage}）"
+                        "Installed ${report.pluginVersion} (${report.pluginPackage})"
 
                     item == CheckItem.MODULE && ok == true ->
-                        "已激活（libxposed API ${report.moduleApi}）"
+                        "Active (libxposed API ${report.moduleApi})"
 
                     rootMissing && ok != true ->
-                        "需先授予 Root 权限以自动检测与配置"
+                        "Grant Root permission first for auto-check & setup"
 
                     else -> item.summary
                 }
@@ -490,7 +490,7 @@ private fun CheckGroupCard(
 
                         ok == true -> {
                             StatusPill(
-                                text = "就绪",
+                                text = "Ready",
                                 contentColor = colors.onSuccessContainer,
                                 containerColor = colors.successContainer,
                                 leadingIcon = MiuixIcons.Ok,
@@ -514,10 +514,10 @@ private fun CheckGroupCard(
 
 private fun fixButtonLabel(item: CheckItem): String {
     return when (item) {
-        CheckItem.ROOT -> "检测"
+        CheckItem.ROOT -> "Check"
         CheckItem.MODULE -> "LSPosed"
-        CheckItem.PLUGIN -> "安装"
-        CheckItem.DND_PLUGIN, CheckItem.DND_APP -> "去授权"
-        CheckItem.BATTERY_PLUGIN, CheckItem.BATTERY_APP -> "去设置"
+        CheckItem.PLUGIN -> "Install"
+        CheckItem.DND_PLUGIN, CheckItem.DND_APP -> "Grant"
+        CheckItem.BATTERY_PLUGIN, CheckItem.BATTERY_APP -> "Configure"
     }
 }

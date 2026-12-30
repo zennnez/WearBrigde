@@ -45,7 +45,7 @@ object SyncStatsAggregator {
             val isToday = offset == 0
             result.add(
                 DailySyncStat(
-                    label = if (isToday) "今天" else weekdayLabel(date.dayOfWeek),
+                    label = if (isToday) "Today" else weekdayLabel(date.dayOfWeek),
                     isToday = isToday,
                     watchToPhone = bucket?.watchToPhone ?: 0,
                     phoneToWatch = bucket?.phoneToWatch ?: 0,
@@ -110,12 +110,12 @@ object SyncStatsAggregator {
         else SyncDirection.WATCH_TO_PHONE
 
     private fun weekdayLabel(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
-        DayOfWeek.MONDAY -> "周一"
-        DayOfWeek.TUESDAY -> "周二"
-        DayOfWeek.WEDNESDAY -> "周三"
-        DayOfWeek.THURSDAY -> "周四"
-        DayOfWeek.FRIDAY -> "周五"
-        DayOfWeek.SATURDAY -> "周六"
-        DayOfWeek.SUNDAY -> "周日"
+        DayOfWeek.MONDAY -> "Mon"
+        DayOfWeek.TUESDAY -> "Tue"
+        DayOfWeek.WEDNESDAY -> "Wed"
+        DayOfWeek.THURSDAY -> "Thu"
+        DayOfWeek.FRIDAY -> "Fri"
+        DayOfWeek.SATURDAY -> "Sat"
+        DayOfWeek.SUNDAY -> "Sun"
     }
 }

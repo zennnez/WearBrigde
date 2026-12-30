@@ -67,14 +67,14 @@ fun CompanionToolsSection(
     var showExportDirDialog by remember { mutableStateOf(false) }
 
     val archiveTitle = when {
-        state.isXiaomiRom && !hasCustomDir -> "自动导入小米录音机"
-        state.isColorOsRom && !hasCustomDir -> "自动归档至 ColorOS 录音机"
-        else -> "手表录音自动归档"
+        state.isXiaomiRom && !hasCustomDir -> "Auto-Import to Mi Sound Recorder"
+        state.isColorOsRom && !hasCustomDir -> "Auto-Archive to ColorOS Recorder"
+        else -> "Auto-Archive Watch Recordings"
     }
     val archiveSummary = when {
-        state.isXiaomiRom && !hasCustomDir -> "接收手表录音后自动归档至手机录音机目录"
-        state.isColorOsRom && !hasCustomDir -> "接收手表录音后复制至标准录音目录并触发媒体扫描"
-        else -> "接收手表录音后自动复制至目标目录并触发媒体扫描"
+        state.isXiaomiRom && !hasCustomDir -> "Automatically archive received watch recordings to the phone recorder folder"
+        state.isColorOsRom && !hasCustomDir -> "Copy received watch recordings to standard folder and trigger media scan"
+        else -> "Copy received watch recordings to target folder and trigger media scan"
     }
 
     Column(
@@ -82,12 +82,12 @@ fun CompanionToolsSection(
         verticalArrangement = Arrangement.spacedBy(WearBridgeTokens.SectionGap),
     ) {
         Column {
-            SectionHeader(title = "手表伴侣增强")
+            SectionHeader(title = "Watch Companion Enhancements")
             Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
             SurfaceCard {
                 CompatAwareSwitchPreference(
-                    title = "手表录音增强",
-                    summary = "开启 Wi-Fi 高速传输并跳过录音机更新弹窗",
+                    title = "Watch Recorder Boost",
+                    summary = "Enable high-speed Wi-Fi transfer and skip recorder update prompts",
                     checked = config.voiceRecorderEnhanceEnabled,
                     hookCompat = state.hookCompat,
                     configSwitchKey = SyncConfig.KEY_VOICE_RECORDER_ENHANCE_ENABLED,
@@ -110,16 +110,16 @@ fun CompanionToolsSection(
                 )
                 CardDivider()
                 BridgeActionRow(
-                    title = "录音归档目标目录",
-                    summary = "${state.resolvedVoiceRecorderExportDir}${if (hasCustomDir) "（自定义）" else "（默认）"}",
+                    title = "Recording Archive Directory",
+                    summary = "${state.resolvedVoiceRecorderExportDir}${if (hasCustomDir) " (Custom)" else " (Default)"}",
                     summaryMaxLines = 2,
                     enabled = archiveEnabled,
                     onClick = { showExportDirDialog = true },
                 )
                 CardDivider()
                 CompatAwareSwitchPreference(
-                    title = "手表遥控相机",
-                    summary = "解锁相机控制器远程快门、录像、变焦与实时预览",
+                    title = "Watch Remote Camera",
+                    summary = "Unlock remote shutter, video, zoom, and live preview in Camera Controller",
                     checked = config.cameraControllerEnabled,
                     hookCompat = state.hookCompat,
                     configSwitchKey = SyncConfig.KEY_CAMERA_CONTROLLER_ENABLED,
@@ -132,7 +132,7 @@ fun CompanionToolsSection(
         }
 
         Column {
-            SectionHeader(title = "免无线调试安装手表应用")
+            SectionHeader(title = "ADB-Free Watch App Installer")
             Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
             WatchApkInstallCard(
                 state = state,
@@ -179,28 +179,28 @@ private fun VoiceRecorderExportDirDialog(
     val presets: List<Pair<String, String>> = buildList {
         when {
             isXiaomiRom -> {
-                add("小米录音机" to MediaBridgeContract.DEFAULT_MI_SOUND_RECORDER_DIR)
-                add("通用目录" to MediaBridgeContract.DEFAULT_GENERIC_SOUND_RECORDER_DIR)
+                add("Mi Recorder" to MediaBridgeContract.DEFAULT_MI_SOUND_RECORDER_DIR)
+                add("Generic" to MediaBridgeContract.DEFAULT_GENERIC_SOUND_RECORDER_DIR)
             }
 
             isColorOsRom -> {
-                add("标准录音" to MediaBridgeContract.DEFAULT_COLOROS_SOUND_RECORDER_DIR)
-                add("手表录音" to MediaBridgeContract.DEFAULT_COLOROS_WATCH_RECORDER_DIR)
-                add("会议录音" to "/sdcard/Music/Recordings/Meeting Recordings")
-                add("通用目录" to MediaBridgeContract.DEFAULT_GENERIC_SOUND_RECORDER_DIR)
+                add("Standard" to MediaBridgeContract.DEFAULT_COLOROS_SOUND_RECORDER_DIR)
+                add("Watch" to MediaBridgeContract.DEFAULT_COLOROS_WATCH_RECORDER_DIR)
+                add("Meetings" to "/sdcard/Music/Recordings/Meeting Recordings")
+                add("Generic" to MediaBridgeContract.DEFAULT_GENERIC_SOUND_RECORDER_DIR)
             }
 
             else -> {
-                add("通用目录" to MediaBridgeContract.DEFAULT_GENERIC_SOUND_RECORDER_DIR)
-                add("ColorOS 标准" to MediaBridgeContract.DEFAULT_COLOROS_SOUND_RECORDER_DIR)
+                add("Generic" to MediaBridgeContract.DEFAULT_GENERIC_SOUND_RECORDER_DIR)
+                add("ColorOS Std" to MediaBridgeContract.DEFAULT_COLOROS_SOUND_RECORDER_DIR)
             }
         }
     }
 
     WindowDialog(
         show = show,
-        title = "录音归档目标目录",
-        summary = "手表录音传回后会自动复制到此目录并触发系统媒体扫描（需位于 /sdcard/... 子目录下）。",
+        title = "Recording Archive Directory",
+        summary = "Watch recordings are automatically copied here and scanned by MediaStore (must be under /sdcard/...).",
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -258,7 +258,7 @@ private fun VoiceRecorderExportDirDialog(
                     ) {
                         Icon(
                             imageVector = MiuixIcons.Close,
-                            contentDescription = "清除输入",
+                            contentDescription = "Clear input",
                             modifier = Modifier.size(14.dp),
                             tint = colors.inkSecondary,
                         )
@@ -293,12 +293,12 @@ private fun VoiceRecorderExportDirDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 TextButton(
-                    text = "恢复默认",
+                    text = "Reset Default",
                     onClick = { onSave(if (hasRomPreset) "" else defaultDir) },
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
-                    text = "保存",
+                    text = "Save",
                     enabled = canSave,
                     onClick = {
                         val toPersist = if (hasRomPreset &&

@@ -158,7 +158,7 @@ object CameraPreviewStreamerMain {
         } catch (t: Throwable) {
             val detail = "${t.javaClass.simpleName}: ${t.message}"
             logE("fatal daemon error: $detail", t)
-            reportStatus("实时预览异常终止：$detail")
+            reportStatus("Live preview terminated unexpectedly: $detail")
         } finally {
             runtime.closeAll()
             logI("preview daemon exiting")
@@ -391,7 +391,7 @@ object CameraPreviewStreamerMain {
             val adapter = resolveBluetoothAdapter(context, shellAttribution)
             if (adapter == null) {
                 logE("BluetoothAdapter unavailable; exiting")
-                reportStatus("实时预览失败：无法获取蓝牙适配器")
+                reportStatus("Live preview failed: BluetoothAdapter unavailable")
                 return
             }
 
@@ -406,7 +406,7 @@ object CameraPreviewStreamerMain {
                 if (idleElapsed > idleTimeoutMs) {
                     logI("idle timeout (${idleElapsed}ms > ${idleTimeoutMs}ms) without active BT session; shutting down")
                     if (lastConnectErrSummary != null) {
-                        reportStatus("实时预览蓝牙连接超时：$lastConnectErrSummary")
+                        reportStatus("Live preview Bluetooth connection timed out: $lastConnectErrSummary")
                     }
                     requestShutdown("idle timeout")
                     break
@@ -422,7 +422,7 @@ object CameraPreviewStreamerMain {
                     if (!loggedNoBonded) {
                         loggedNoBonded = true
                         logW("no bonded watch Bluetooth device found; waiting...")
-                        reportStatus("实时预览等待手表蓝牙设备（未发现已配对的手表）")
+                        reportStatus("Live preview waiting for watch Bluetooth device (no bonded watch found)")
                     }
                     waitOnConnectLock(1_000L)
                     continue
@@ -443,7 +443,7 @@ object CameraPreviewStreamerMain {
                                 "(attempt=$connectFailureCount): $errSummary",
                         )
                         if (connectFailureCount == 1 && errSummary.contains("SecurityException")) {
-                            reportStatus("实时预览蓝牙权限被拒绝：$errSummary")
+                            reportStatus("Live preview Bluetooth permission denied: $errSummary")
                         }
                         lastConnectErrSummary = errSummary
                     }
@@ -460,7 +460,7 @@ object CameraPreviewStreamerMain {
                 lastActivityElapsedMs.set(SystemClock.elapsedRealtime())
                 val targetLabel = safeDeviceLabel(target)
                 logI("connected LiteMirroring RFCOMM session to $targetLabel")
-                reportStatus("实时预览已连接手表：$targetLabel")
+                reportStatus("Live preview connected to watch: $targetLabel")
 
                 // Force an immediate IDR keyframe (plus a follow-up sync frame) so seq=0 arrives promptly.
                 requestImmediateIdr(force = true)
@@ -647,7 +647,7 @@ object CameraPreviewStreamerMain {
                             if (!loggedFirstPacketSent) {
                                 loggedFirstPacketSent = true
                                 logI("first VIDD H.264 IDR packet written to watch (${packet.size}B)")
-                                reportStatus("实时预览画面已开始推送（首帧 ${packet.size}B）")
+                                reportStatus("Live preview stream started (first frame ${packet.size}B)")
                             }
                         } catch (t: Throwable) {
                             if (sessionOpen.get()) {
@@ -679,7 +679,7 @@ object CameraPreviewStreamerMain {
                                     "(vdFrame=$hasFrames, codecConfig=$hasCfg, paused=${streamPaused.get()})",
                             )
                             if (!hasFrames) {
-                                reportStatus("实时预览告警：连接成功但未捕获到手机屏幕画面（VirtualDisplay 无帧）")
+                                reportStatus("Live preview warning: connected, but no phone screen frames captured (VirtualDisplay produced no frames)")
                             }
                         }
                     } catch (_: InterruptedException) {

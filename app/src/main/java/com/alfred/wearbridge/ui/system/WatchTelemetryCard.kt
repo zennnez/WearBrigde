@@ -50,7 +50,7 @@ private val FullChargeThresholdOptions = SyncConfig.WATCH_FULL_CHARGE_THRESHOLD_
 }
 
 /**
- * Watch Telemetry & HyperOS System Integration console ("手表遥测与系统集成"):
+ * Watch Telemetry & HyperOS System Integration console:
  * - Clean live Watch Hero Card with circular [WatchBatteryGauge] + flat 3-column status strip
  *   (no duplicate horizontal battery progress bar or scattered micro-badges)
  * - Focus notification, full-charge alert + single-row threshold picker, and disconnect alert
@@ -105,7 +105,7 @@ fun WatchTelemetryCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val deviceTitle = telemetry.deviceName?.takeIf { it.isNotBlank() }
-                        ?: if (telemetry.isDisconnected) "手表已断开连接" else "Galaxy Watch"
+                        ?: if (telemetry.isDisconnected) "Watch Disconnected" else "Galaxy Watch"
                     Text(
                         text = deviceTitle,
                         style = type.heroTitle,
@@ -126,16 +126,16 @@ fun WatchTelemetryCard(
                                 add(telemetry.connectionType.label)
                             }
                             if (telemetry.isProtectedFully) {
-                                add("充电保护已满")
+                                add("Charge protection full")
                             } else if (telemetry.chargingState != WatchChargingState.UNKNOWN) {
                                 add(telemetry.chargingState.label)
                             }
                             WatchTelemetryPolicy.formatRemainingDuration(telemetry.effectiveRemainingTimeMs)
                                 ?.let { remaining ->
                                     if (telemetry.isCharging) {
-                                        add("约 $remaining 充满")
+                                        add("Full in ~$remaining")
                                     } else {
-                                        add("约剩 $remaining")
+                                        add("~$remaining left")
                                     }
                                 }
                         }
@@ -149,7 +149,7 @@ fun WatchTelemetryCard(
                                     .background(dotColor, CircleShape),
                             )
                             Text(
-                                text = statusParts.joinToString(" · ").ifBlank { "遥测正常" },
+                                text = statusParts.joinToString(" · ").ifBlank { "Telemetry OK" },
                                 style = type.cardSummary,
                                 color = colors.inkSecondary,
                                 maxLines = 2,
@@ -159,7 +159,7 @@ fun WatchTelemetryCard(
 
                         if (telemetry.updatedAtMs > 0L) {
                             Text(
-                                text = "最近上报 ${formatTelemetryTime(telemetry.updatedAtMs)}",
+                                text = "Last updated ${formatTelemetryTime(telemetry.updatedAtMs)}",
                                 style = type.caption,
                                 color = colors.inkTertiary,
                                 maxLines = 1,
@@ -167,7 +167,7 @@ fun WatchTelemetryCard(
                         }
                     } else {
                         Text(
-                            text = "等待手表连接或电量遥测上报",
+                            text = "Waiting for watch connection or battery telemetry",
                             style = type.cardSummary,
                             color = colors.inkSecondary,
                             maxLines = 1,
@@ -200,11 +200,11 @@ fun WatchTelemetryCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TelemetryStatCell(
-                        label = "佩戴状态",
+                        label = "Wearing",
                         value = when (telemetry.isWearing) {
-                            true -> "已佩戴"
-                            false -> "未佩戴"
-                            null -> "未上报"
+                            true -> "Wearing"
+                            false -> "Not Worn"
+                            null -> "Unknown"
                         },
                         valueColor = if (telemetry.isWearing == true) colors.inkPrimary else colors.inkSecondary,
                         modifier = Modifier.weight(1f),
@@ -217,8 +217,8 @@ fun WatchTelemetryCard(
                             .background(colors.divider),
                     )
                     TelemetryStatCell(
-                        label = "省电模式",
-                        value = if (telemetry.isPsm) "已开启" else "已关闭",
+                        label = "Power Save",
+                        value = if (telemetry.isPsm) "On" else "Off",
                         valueColor = if (telemetry.isPsm) colors.warning else colors.inkSecondary,
                         modifier = Modifier.weight(1f),
                     )
@@ -230,11 +230,11 @@ fun WatchTelemetryCard(
                             .background(colors.divider),
                     )
                     TelemetryStatCell(
-                        label = "影院模式",
+                        label = "Theater Mode",
                         value = when (telemetry.theaterModeEnabled) {
-                            true -> "已开启"
-                            false -> "已关闭"
-                            null -> "未上报"
+                            true -> "On"
+                            false -> "Off"
+                            null -> "Unknown"
                         },
                         valueColor = if (telemetry.theaterModeEnabled == true) colors.primary else colors.inkSecondary,
                         modifier = Modifier.weight(1f),
@@ -245,15 +245,15 @@ fun WatchTelemetryCard(
 
         // Group 1: Charging notifications & alerts
         Column {
-            SectionHeader(title = if (supportsFocus) "焦点通知与充电提醒" else "充电与状态通知")
+            SectionHeader(title = if (supportsFocus) "Focus Notifications & Charge Alerts" else "Charging & Status Alerts")
             Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
             SurfaceCard {
                 BridgeSwitchRow(
-                    title = if (supportsFocus) "手表电量与焦点通知" else "手表电量与充电通知",
+                    title = if (supportsFocus) "Watch Battery & Focus Notification" else "Watch Battery & Charging Alert",
                     summary = if (supportsFocus) {
-                        "充电时自动推送 HyperOS 实时焦点通知"
+                        "Auto-push HyperOS live Focus notifications while charging"
                     } else {
-                        "充电时推送常驻实时电量进度通知"
+                        "Show persistent live battery progress notification while charging"
                     },
                     summaryMaxLines = 1,
                     checked = config.watchBatteryTelemetry,
@@ -263,8 +263,8 @@ fun WatchTelemetryCard(
                 )
                 CardDivider()
                 BridgeSwitchRow(
-                    title = "手表满电提醒",
-                    summary = "达到设定电量阈值时发送取下佩戴提醒",
+                    title = "Full Charge Alert",
+                    summary = "Send a reminder to put your watch back on when charged",
                     summaryMaxLines = 1,
                     checked = config.watchFullChargeAlert,
                     enabled = config.watchBatteryTelemetry,
@@ -274,7 +274,7 @@ fun WatchTelemetryCard(
                 )
                 CardDivider()
                 ChoiceChipsRow(
-                    title = "满电提醒阈值",
+                    title = "Full Charge Threshold",
                     summary = null,
                     options = FullChargeThresholdOptions,
                     selected = config.watchFullChargeThreshold,
@@ -286,8 +286,8 @@ fun WatchTelemetryCard(
                 )
                 CardDivider()
                 BridgeSwitchRow(
-                    title = "蓝牙断连提醒",
-                    summary = "手表与手机蓝牙意外断开时立即发出通知",
+                    title = "Bluetooth Disconnect Alert",
+                    summary = "Notify immediately if the watch unexpectedly disconnects",
                     summaryMaxLines = 1,
                     checked = config.watchDisconnectAlert,
                     onCheckedChange = { enabled ->
@@ -299,15 +299,15 @@ fun WatchTelemetryCard(
 
         // Group 2: System-level integration (HyperOS Device Center strictly hidden on non-Xiaomi)
         Column {
-            SectionHeader(title = "系统级集成")
+            SectionHeader(title = "System Integration")
             Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
             SurfaceCard {
                 BridgeSwitchRow(
-                    title = "系统蓝牙电量显示",
+                    title = "System Bluetooth Battery",
                     summary = if (btMissingScope) {
-                        "需在 LSPosed 勾选「系统蓝牙」作用域"
+                        "Requires \"System Bluetooth\" in LSPosed scope"
                     } else {
-                        "在蓝牙设置、状态栏与系统电量小部件显示手表电量"
+                        "Show watch battery in Bluetooth settings, status bar, and battery widget"
                     },
                     summaryMaxLines = 2,
                     checked = config.watchBluetoothBatteryBroadcast,
@@ -319,11 +319,11 @@ fun WatchTelemetryCard(
                 if (state.showDeviceCenterBridge) {
                     CardDivider()
                     BridgeSwitchRow(
-                        title = "接入融合设备中心",
+                        title = "Converged Device Center",
                         summary = if (miHealthMissingScope) {
-                            "需在 LSPosed 勾选「小米运动健康」作用域"
+                            "Requires \"Mi Fitness\" in LSPosed scope"
                         } else {
-                            "在 HyperOS 控制中心融合设备面板展示手表状态"
+                            "Display watch status in HyperOS Control Center Device Panel"
                         },
                         summaryMaxLines = 2,
                         checked = config.watchDeviceCenterBridge,

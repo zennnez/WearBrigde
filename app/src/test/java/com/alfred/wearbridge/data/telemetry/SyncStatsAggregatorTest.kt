@@ -22,8 +22,8 @@ class SyncStatsAggregatorTest {
         val trend = SyncStatsAggregator.buildWeeklyTrend(buckets, today)
         assertEquals(7, trend.size)
 
-        // Expected weekday sequence: Sun..Fri + "今天"
-        assertEquals(listOf("周日", "周一", "周二", "周三", "周四", "周五", "今天"), trend.map { it.label })
+        // Expected weekday sequence: Sun..Fri + "Today"
+        assertEquals(listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Today"), trend.map { it.label })
         assertTrue(trend.last().isToday)
         assertTrue(trend.dropLast(1).none { it.isToday })
 
@@ -91,11 +91,11 @@ class SyncStatsAggregatorTest {
         )
         assertEquals(
             SyncDirection.WATCH_TO_PHONE,
-            SyncStatsAggregator.inferLegacyDirection("手表进入睡眠，已开启手机勿扰（仅限优先打扰）"),
+            SyncStatsAggregator.inferLegacyDirection("Watch entered Sleep mode; enabled phone DND (priority only)"),
         )
         assertEquals(
             SyncDirection.WATCH_TO_PHONE,
-            SyncStatsAggregator.inferLegacyDirection("备用链路：已关闭手机勿扰"),
+            SyncStatsAggregator.inferLegacyDirection("Fallback link: disabled phone DND"),
         )
     }
 }

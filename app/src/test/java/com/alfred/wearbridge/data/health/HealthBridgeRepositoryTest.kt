@@ -208,7 +208,7 @@ class HealthBridgeRepositoryTest {
 
         assertFalse(result.ok)
         assertTrue(result.permanentFailure)
-        assertTrue(result.summary.contains("小米运动健康尚未登录或未初始化"))
+        assertTrue(result.summary.contains("Mi Fitness is not signed in or initialized"))
     }
 
     @Test

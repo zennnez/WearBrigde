@@ -63,9 +63,9 @@ class WifiSyncRepository(
         val xmlResult = readWifiConfigStoreXml()
         if (!xmlResult.ok || xmlResult.text.isBlank()) {
             val message = if (xmlResult.code == -1 || xmlResult.code == -2) {
-                "读取手机 Wi-Fi 配置失败：请确认已授予 Root 权限"
+                "Failed to read phone Wi-Fi config: please ensure Root access is granted"
             } else {
-                "未找到可读取的手机 Wi-Fi 配置文件（WifiConfigStore.xml）"
+                "No readable phone Wi-Fi config file found (WifiConfigStore.xml)"
             }
             recordOutcome(ok = false, networkCount = 0, message = message)
             return WifiSyncTriggerResult(ok = false, networkCount = 0, message = message)
@@ -74,18 +74,18 @@ class WifiSyncRepository(
         val networks = WifiConfigStoreParser.parse(xmlResult.text)
         val payload = WifiConfigPayloadBuilder.build(networks)
         if (payload == null) {
-            val message = "未解析到可同步的个人 Wi-Fi 配置（跳过企业网/临时热点）"
+            val message = "No syncable personal Wi-Fi networks found (enterprise/ephemeral networks skipped)"
             recordOutcome(ok = false, networkCount = 0, message = message)
             return WifiSyncTriggerResult(ok = false, networkCount = 0, message = message)
         }
 
         val dispatched = dispatchToWatchPlugins(payload, force)
         return if (dispatched) {
-            val message = "已下发 ${payload.networkCount} 个已保存 Wi-Fi 到手表插件，等待推送"
+            val message = "Dispatched ${payload.networkCount} saved Wi-Fi network(s) to the watch plugin; waiting to push"
             recordOutcome(ok = true, networkCount = payload.networkCount, message = message)
             WifiSyncTriggerResult(ok = true, networkCount = payload.networkCount, message = message)
         } else {
-            val message = "下发 Wi-Fi 同步广播失败：未找到已安装的 Galaxy Watch 插件"
+            val message = "Failed to send Wi-Fi sync broadcast: no installed Galaxy Watch plugin found"
             recordOutcome(ok = false, networkCount = payload.networkCount, message = message)
             WifiSyncTriggerResult(ok = false, networkCount = payload.networkCount, message = message)
         }
@@ -100,9 +100,9 @@ class WifiSyncRepository(
         timeMs: Long = nowMs(),
     ) {
         val message = detail?.takeIf { it.isNotBlank() } ?: if (success) {
-            "已同步 $networkCount 个 Wi-Fi 配置到手表（目标设备 $targetCount 台）"
+            "Synced $networkCount Wi-Fi network(s) to watch ($targetCount target device(s))"
         } else {
-            "手表 Wi-Fi 同步失败（共 $networkCount 个网络）"
+            "Watch Wi-Fi sync failed ($networkCount network(s))"
         }
         saveStatus(
             WifiSyncStatus(

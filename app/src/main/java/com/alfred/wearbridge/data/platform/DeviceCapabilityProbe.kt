@@ -65,6 +65,7 @@ class DeviceCapabilityProbe(
         val hasXiaomiCamera = profile.isXiaomiRom && hasActivity(
             ComponentName(PackageNames.CAMERA, XIAOMI_CAMERA_CLASS),
         )
+        val oplusCameraActive = isPackageInstalled(PackageNames.OPLUS_CAMERA)
         val defaultCameraPkg = resolveDefaultCameraPackage()
             ?: listOf(
                 PackageNames.GOOGLE_CAMERA,

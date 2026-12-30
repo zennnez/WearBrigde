@@ -1739,7 +1739,7 @@ private fun DebloatPresetsDialog(
                     ) {
                         Text(
                             text = item.title,
-                            style = type.badge.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                            style = type.microBadge.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
                             color = if (active) colors.onPrimaryContainer else colors.inkSecondary,
                         )
                     }
@@ -1775,7 +1775,7 @@ private fun DebloatPresetsDialog(
                     ) {
                         Text(
                             text = label,
-                            style = type.badge.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                            style = type.microBadge.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
                             color = if (selected) colors.onPrimaryContainer else colors.inkSecondary,
                         )
                     }
@@ -1967,7 +1967,7 @@ private fun AdbShellDialog(
                 ) {
                     Text(
                         text = if (asRoot) "Run via su: ON" else if (watchRootActive) "Run via su: OFF" else "Run via su (root): OFF",
-                        style = type.badge.copy(fontWeight = if (asRoot) FontWeight.SemiBold else FontWeight.Normal),
+                        style = type.microBadge.copy(fontWeight = if (asRoot) FontWeight.SemiBold else FontWeight.Normal),
                         color = if (asRoot) colors.onPrimaryContainer else colors.inkSecondary,
                     )
                 }

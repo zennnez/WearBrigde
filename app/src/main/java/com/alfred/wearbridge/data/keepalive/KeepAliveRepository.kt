@@ -37,6 +37,9 @@ class KeepAliveRepository(
         capabilitiesProvider?.invoke()?.profile?.let { RomPowerAdapter.forProfile(it).extraKeepAliveAppOps }
             .orEmpty()
     },
+    private val libreWristTargetsProvider: () -> List<Pair<String, String>> = {
+        discoverLibreWristPackages(context)
+    },
 ) {
     private val prefs: SharedPreferences? = prefsOverride
         ?: context?.applicationContext?.getSharedPreferences(

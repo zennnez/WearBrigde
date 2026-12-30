@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.alfred.wearbridge.presentation.AppUiAction
 import com.alfred.wearbridge.presentation.AppUiState
@@ -13,6 +17,7 @@ import com.alfred.wearbridge.ui.compat.HookCompatOverviewCard
 import com.alfred.wearbridge.ui.compat.SupportedAppMatrixSection
 import com.alfred.wearbridge.ui.components.BridgeActionRow
 import com.alfred.wearbridge.ui.components.CardDivider
+import com.alfred.wearbridge.ui.components.ConfirmDialog
 import com.alfred.wearbridge.ui.components.SectionHeader
 import com.alfred.wearbridge.ui.components.SurfaceCard
 import com.alfred.wearbridge.ui.theme.WearBridgeTheme
@@ -39,6 +44,7 @@ fun EnvironmentToolsSection(
     val rootHint = if (rootOk) null else "Requires Root"
     val dndReady = report.dndOk
     val adaptation = state.adaptationState
+    var showTransferGuide by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier,
@@ -97,6 +103,12 @@ fun EnvironmentToolsSection(
                 )
                 CardDivider()
                 BridgeActionRow(
+                    title = "Transfer Watch to New Phone",
+                    summary = "Non-reset Wear OS 4+ migration guide",
+                    onClick = { showTransferGuide = true },
+                )
+                CardDivider()
+                BridgeActionRow(
                     title = "Open LSPosed Manager",
                     summary = rootHint,
                     summaryMaxLines = 1,
@@ -134,5 +146,23 @@ fun EnvironmentToolsSection(
                 )
             }
         }
+    }
+
+    if (showTransferGuide) {
+        ConfirmDialog(
+            title = "Transfer Watch to New Phone",
+            message = "1. On the watch (Wear OS 4+ / One UI 5+): Settings → General → Transfer watch to new phone.\n" +
+                "2. Sign in with the SAME Google Account on the new non-Samsung phone and open Galaxy Wearable.\n" +
+                "3. Keep Wearable Device Unlock enabled so OOBE restore & local backup stay on AOSP-safe paths.\n" +
+                "4. Do NOT tap Reset/Unpair if an error dialog appears mid-transfer; if watch faces/tiles hang afterward, run Restart Watch Plugin.\n" +
+                "5. Note: Returning to the same phone or transferring without watch-side trigger requires Root backup of /data/misc/bluedroid + GMS + Wearable/plugin data.",
+            confirmText = "Open Wearable",
+            dismissText = "Close",
+            onConfirm = {
+                showTransferGuide = false
+                onAction(AppUiAction.OpenWearable)
+            },
+            onDismiss = { showTransferGuide = false },
+        )
     }
 }

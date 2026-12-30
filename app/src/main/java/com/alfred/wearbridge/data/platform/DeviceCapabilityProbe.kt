@@ -61,10 +61,16 @@ class DeviceCapabilityProbe(
         )
         val miSoundRecorderInstalled = isPackageInstalled(PackageNames.SOUND_RECORDER)
         val colorOsSoundRecorderInstalled = isPackageInstalled(PackageNames.COLOROS_SOUND_RECORDER)
+        val googleRecorderInstalled = isPackageInstalled(PackageNames.GOOGLE_RECORDER)
         val hasXiaomiCamera = profile.isXiaomiRom && hasActivity(
             ComponentName(PackageNames.CAMERA, XIAOMI_CAMERA_CLASS),
         )
         val defaultCameraPkg = resolveDefaultCameraPackage()
+            ?: listOf(
+                PackageNames.GOOGLE_CAMERA,
+                PackageNames.AOSP_CAMERA2,
+                PackageNames.LINEAGE_APERTURE,
+            ).firstOrNull(::isPackageInstalled)
         val bluetoothPkg = PackageNames.BLUETOOTH_PACKAGES.firstOrNull(::isPackageInstalled)
         val powerAdapter = RomPowerAdapter.forProfile(profile)
 
@@ -108,31 +114,43 @@ class DeviceCapabilityProbe(
                     reason = "Xiaomi Sound Recorder is not installed",
                 )
             },
-            CapabilityId.RECORDER_EXPORT_GENERIC to if (
-                profile.romFamily == RomFamily.COLOR_OS && colorOsSoundRecorderInstalled
-            ) {
-                CapabilityResolution(
+            CapabilityId.RECORDER_EXPORT_GENERIC to when {
+                profile.romFamily == RomFamily.COLOR_OS && colorOsSoundRecorderInstalled -> CapabilityResolution(
                     id = CapabilityId.RECORDER_EXPORT_GENERIC,
                     availability = CapabilityAvailability.AVAILABLE,
                     providerId = DeviceCapabilities.PROVIDER_COLOROS_RECORDER,
                     hostPackage = PackageNames.COLOROS_SOUND_RECORDER,
                 )
-            } else {
-                CapabilityResolution(
+
+                googleRecorderInstalled -> CapabilityResolution(
+                    id = CapabilityId.RECORDER_EXPORT_GENERIC,
+                    availability = CapabilityAvailability.AVAILABLE,
+                    providerId = DeviceCapabilities.PROVIDER_GOOGLE_RECORDER,
+                    hostPackage = PackageNames.GOOGLE_RECORDER,
+                )
+
+                else -> CapabilityResolution(
                     id = CapabilityId.RECORDER_EXPORT_GENERIC,
                     availability = CapabilityAvailability.AVAILABLE,
                     providerId = DeviceCapabilities.PROVIDER_GENERIC_RECORDER,
                 )
             },
-            CapabilityId.CAMERA_CONTROLLER to if (hasXiaomiCamera) {
-                CapabilityResolution(
+            CapabilityId.CAMERA_CONTROLLER to when {
+                hasXiaomiCamera -> CapabilityResolution(
                     id = CapabilityId.CAMERA_CONTROLLER,
                     availability = CapabilityAvailability.AVAILABLE,
                     providerId = DeviceCapabilities.PROVIDER_XIAOMI_CAMERA,
                     hostPackage = PackageNames.CAMERA,
                 )
-            } else {
-                CapabilityResolution(
+
+                defaultCameraPkg == PackageNames.GOOGLE_CAMERA -> CapabilityResolution(
+                    id = CapabilityId.CAMERA_CONTROLLER,
+                    availability = CapabilityAvailability.AVAILABLE,
+                    providerId = DeviceCapabilities.PROVIDER_GOOGLE_CAMERA,
+                    hostPackage = PackageNames.GOOGLE_CAMERA,
+                )
+
+                else -> CapabilityResolution(
                     id = CapabilityId.CAMERA_CONTROLLER,
                     availability = CapabilityAvailability.AVAILABLE,
                     providerId = DeviceCapabilities.PROVIDER_DEFAULT_CAMERA,
@@ -227,13 +245,24 @@ class DeviceCapabilityProbe(
 
     private fun probeClockResolution(): CapabilityResolution {
         val deskClockInstalled = isPackageInstalled(PackageNames.DESKCLOCK)
+        val googleClockInstalled = isPackageInstalled(PackageNames.GOOGLE_DESKCLOCK)
         if (!deskClockInstalled) {
-            return CapabilityResolution(
-                id = CapabilityId.CLOCK_ALARM_BRIDGE,
-                availability = CapabilityAvailability.MISSING_HOST_APP,
-                hostPackage = PackageNames.DESKCLOCK,
-                reason = "Compatible Clock app is not installed",
-            )
+            return if (googleClockInstalled) {
+                CapabilityResolution(
+                    id = CapabilityId.CLOCK_ALARM_BRIDGE,
+                    availability = CapabilityAvailability.HOST_APP_MISMATCH,
+                    providerId = DeviceCapabilities.PROVIDER_GOOGLE_DESKCLOCK,
+                    hostPackage = PackageNames.GOOGLE_DESKCLOCK,
+                    reason = "Google Clock detected (full bidirectional sync requires Xiaomi DeskClock)",
+                )
+            } else {
+                CapabilityResolution(
+                    id = CapabilityId.CLOCK_ALARM_BRIDGE,
+                    availability = CapabilityAvailability.MISSING_HOST_APP,
+                    hostPackage = PackageNames.DESKCLOCK,
+                    reason = "Compatible Clock app is not installed",
+                )
+            }
         }
         val hasXiaomiAdditionProvider = hasContentProvider(
             authority = AlarmBridgeContract.DESKCLOCK_BRIDGE_AUTHORITY,

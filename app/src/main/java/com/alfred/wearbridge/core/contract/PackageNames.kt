@@ -45,15 +45,38 @@ object PackageNames {
     const val SPAY_GEAR = "com.samsung.android.samsungpay.gear"
     const val MI_HEALTH = "com.mi.health"
     const val DESKCLOCK = "com.android.deskclock"
+    const val GOOGLE_DESKCLOCK = "com.google.android.deskclock"
     const val BLUETOOTH = "com.android.bluetooth"
     const val GOOGLE_BLUETOOTH = "com.google.android.bluetooth"
     const val CAMERA = "com.android.camera"
+    const val GOOGLE_CAMERA = "com.google.android.GoogleCamera"
+    const val AOSP_CAMERA2 = "com.android.camera2"
+    const val LINEAGE_APERTURE = "org.lineageos.aperture"
     const val SOUND_RECORDER = "com.android.soundrecorder"
     const val COLOROS_SOUND_RECORDER = "com.coloros.soundrecorder"
+    const val GOOGLE_RECORDER = "com.google.android.apps.recorder"
     const val CALENDAR = "com.android.calendar"
     const val GMS = "com.google.android.gms"
+    const val HEALTH_CONNECT_CONTROLLER = "com.google.android.healthconnect.controller"
+    const val HEALTH_CONNECT_LEGACY = "com.google.android.apps.healthdata"
     const val VOICENOTE = "com.sec.android.app.voicenote"
     const val MILINK_SERVICE = "com.milink.service"
+
+    val LIBREWRIST_PATCHER_PACKAGES: List<String> = listOf(
+        "io.openshm.patcher",
+        "io.openshm.patcher.noguide",
+        "io.openshm.patcher.guide",
+    )
+
+    fun isSamsungHealthPackage(packageName: String): Boolean =
+        packageName == SHEALTH || packageName.endsWith(".shealth")
+
+    fun isLibreWristPackage(packageName: String): Boolean =
+        packageName in LIBREWRIST_PATCHER_PACKAGES ||
+            packageName.endsWith(".shmbridge") ||
+            packageName.endsWith(".shmbridge.phone") ||
+            (packageName != SHEALTH && packageName.endsWith(".shealth")) ||
+            (packageName != SHM && (packageName.endsWith(".shm") || packageName.endsWith(".shealthmonitor")))
 
     val BLUETOOTH_PACKAGES: List<String> = listOf(
         BLUETOOTH,
@@ -99,10 +122,17 @@ object PackageNames {
         WEARABLE,
         SAMSUNG_ACCESSORY,
         GMS,
+        GOOGLE_DESKCLOCK,
         CAMERA,
+        GOOGLE_CAMERA,
+        AOSP_CAMERA2,
+        LINEAGE_APERTURE,
         SOUND_RECORDER,
         COLOROS_SOUND_RECORDER,
+        GOOGLE_RECORDER,
         CALENDAR,
+        HEALTH_CONNECT_CONTROLLER,
+        HEALTH_CONNECT_LEGACY,
         MILINK_SERVICE,
-    )
+    ) + LIBREWRIST_PATCHER_PACKAGES
 }

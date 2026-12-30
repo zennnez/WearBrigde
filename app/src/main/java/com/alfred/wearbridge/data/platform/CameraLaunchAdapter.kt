@@ -81,10 +81,11 @@ object XiaomiCameraAdapter : CameraLaunchAdapter {
  */
 class DefaultSystemCameraAdapter(
     resolvedPackage: String? = null,
+    mediaStorePrefix: String = "DCIM/%",
 ) : CameraLaunchAdapter {
     override val id: String = DeviceCapabilities.PROVIDER_DEFAULT_CAMERA
     override val targetPackage: String? = resolvedPackage?.trim()?.takeIf { SAFE_PACKAGE_REGEX.matches(it) }
-    override val mediaStorePathPrefix: String = "DCIM/%"
+    override val mediaStorePathPrefix: String = mediaStorePrefix
     override val portraitCropCenterY: Float = DEFAULT_GENERIC_PORTRAIT_CENTER_FROM_TOP
 
     override fun buildLaunchIntents(
@@ -161,7 +162,10 @@ object CameraAdapterRegistry {
         }
         val pkg = capabilities.hostPackageOf(CapabilityId.CAMERA_CONTROLLER)
             ?: context?.let(::resolveDefaultCameraPackage)
-        return DefaultSystemCameraAdapter(resolvedPackage = pkg)
+        return DefaultSystemCameraAdapter(
+            resolvedPackage = pkg,
+            mediaStorePrefix = if (pkg == PackageNames.GOOGLE_CAMERA) "DCIM/Camera%" else "DCIM/%",
+        )
     }
 
     private fun resolveDefaultCameraPackage(context: Context): String? = try {

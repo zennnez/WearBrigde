@@ -139,6 +139,15 @@ class KeepAliveRepository(
                     tier = KeepAliveTargetTier.EXTENDED,
                 )
             }
+            for ((lwPkg, lwLabel) in libreWristTargetsProvider()) {
+                if (result.none { it.packageName == lwPkg }) {
+                    result += KeepAliveTarget(
+                        packageName = lwPkg,
+                        label = lwLabel,
+                        tier = KeepAliveTargetTier.EXTENDED,
+                    )
+                }
+            }
         }
         return result
     }
@@ -376,6 +385,33 @@ class KeepAliveRepository(
             } catch (_: Throwable) {
                 null
             }
+        }
+
+        internal fun discoverLibreWristPackages(context: Context?): List<Pair<String, String>> {
+            if (context == null) return emptyList()
+            return try {
+                val pm = context.packageManager
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+                    .asSequence()
+                    .map { it.packageName }
+                    .filter { PackageNames.isLibreWristPackage(it) }
+                    .distinct()
+                    .map { pkg -> pkg to libreWristLabel(pkg) }
+                    .toList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+        private fun libreWristLabel(packageName: String): String = when {
+            packageName in PackageNames.LIBREWRIST_PATCHER_PACKAGES -> "LibreWrist Patcher"
+            packageName.endsWith(".shealth") -> "Samsung Health+ (LibreWrist)"
+            packageName.endsWith(".shmbridge") || packageName.endsWith(".shmbridge.phone") ->
+                "SHM Bridge (LibreWrist)"
+            packageName.endsWith(".shm") || packageName.endsWith(".shealthmonitor") ->
+                "SHM (LibreWrist)"
+            else -> "LibreWrist App"
         }
     }
 }

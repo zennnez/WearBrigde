@@ -250,7 +250,13 @@
         "minSupported": { "versionName": "2.2.0", "inclusive": true },
         "testedMin": { "versionName": "2.2.11", "inclusive": true },
         "testedMax": { "versionName": "2.2.99", "inclusive": true },
-        "recommendedPattern": "2.2.x"
+        "recommendedPattern": "2.2.11.24x+",
+        "behaviorNotes": [
+          {
+            "minBound": { "versionName": "2.2.11.24000000", "inclusive": true },
+            "note": "Supports Galaxy Watch4 / Watch4 Classic / Watch FE on One UI 6 Watch (Wear OS 5) and One UI 8 Watch (2.2.11.25x–2.2.11.26x); shares the internal waterplugin/companionservice hook surface"
+          }
+        ]
       }
     },
     {

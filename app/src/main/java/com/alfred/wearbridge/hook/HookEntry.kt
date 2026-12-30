@@ -116,7 +116,7 @@ class HookEntry : XposedModule() {
                     DeskClockTimerHook.install(target, app)
                 }
             }
-            pkg == PackageNames.SHEALTH -> {
+            PackageNames.isSamsungHealthPackage(pkg) -> {
                 safely("SHealth dump early") { SHealthDumpHook.installEarly(target) }
                 afterAppCreate(target) { app -> installSHealthLegacy(target, app) }
             }

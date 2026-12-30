@@ -408,18 +408,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             AppUiAction.BackupWatchTransferState -> runAutomatedWatchTransferBackup()
 
-            AppUiAction.RestoreWatchTransferState -> runRootAction(
-                title = "Restore Watch Pairing (Root)",
-                successMessage = "Restored bluedroid, BT, Wearable & GMS Wear state; opening Galaxy Wearable",
-                onSuccess = {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        if (watchAdbRepository.state.value.connected) {
-                            watchAdbRepository.setWatchAirplaneMode(false)
-                        }
-                    }
-                    emitIntent("Galaxy Wearable is not installed") { ctx -> systemGateway.openWearable(ctx) }
-                },
-            ) { systemGateway.restoreWatchTransferState() }
+            AppUiAction.RestoreWatchTransferState -> runAutomatedWatchTransferRestore()
 
             AppUiAction.OpenDndSettings -> emitIntent("Unable to open DND access settings") { ctx ->
                 systemGateway.openDndAccessSettings(ctx)
@@ -715,6 +704,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AppUiAction.PatchWatchBootOnWatch -> runWatchAdbTask { watchAdbRepository.patchWatchBootOnWatch() }
             AppUiAction.RunWatchDirtyFragExploit -> runWatchAdbTask { watchAdbRepository.runDirtyFragExploit() }
             AppUiAction.InstallWatchMagiskApk -> runWatchAdbTask { watchAdbRepository.installWatchMagiskApk() }
+            AppUiAction.RebootWatchAdb -> runWatchAdbTask { watchAdbRepository.rebootWatch() }
 
             AppUiAction.ClearEventLogs -> {
                 eventLogStore.clear()
@@ -2122,7 +2112,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     watchAirplaneTriggered = true
                     delay(1_200L)
                 }
-            } else if (watchAdbRepository.state.value.connected) {
+            }
+            if (!watchAirplaneTriggered && watchAdbRepository.state.value.connected) {
                 watchAirplaneTriggered = withContext(Dispatchers.IO) {
                     watchAdbRepository.setWatchAirplaneMode(true)
                 }
@@ -2133,7 +2124,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val suffix = if (watchAirplaneTriggered) {
                     " (watch switched to Airplane Mode automatically)"
                 } else {
-                    " (tip: put watch in Airplane Mode before restoring on new ROM)"
+                    " (tip: keep watch in Airplane Mode until restore completes on the new ROM)"
                 }
                 emitMessage("Saved bluedroid, BT, Wearable & GMS Wear state$suffix")
             } else {
@@ -2142,6 +2133,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     output = result.text.ifBlank { "Exit code ${result.code}" },
                 )
             }
+        }
+    }
+
+    private fun runAutomatedWatchTransferRestore() {
+        if (_busyTask.value != null) return
+        viewModelScope.launch {
+            _busyTask.value = "Restore Watch Pairing (Root)"
+            val result = withContext(Dispatchers.IO) { systemGateway.restoreWatchTransferState() }
+            _busyTask.value = null
+            if (!result.ok) {
+                _failureDialog.value = TaskFailure(
+                    title = "Restore Watch Pairing (Root)",
+                    output = result.text.ifBlank { "Exit code ${result.code}" },
+                )
+                return@launch
+            }
+            var airplaneCleared = false
+            if (watchAdbRepository.state.value.connected) {
+                airplaneCleared = withContext(Dispatchers.IO) {
+                    watchAdbRepository.setWatchAirplaneMode(false)
+                }
+            }
+            if (!airplaneCleared && watchPluginRepository.state.value.connected) {
+                val err = watchPluginRepository.sendCommand(
+                    WatchPluginCommand.MODE_CONTROL,
+                    buildJsonArgs("action" to "airplane", "value" to "off"),
+                )
+                airplaneCleared = err == null
+            }
+            val suffix = if (airplaneCleared) {
+                " (Watch Airplane Mode turned OFF automatically)"
+            } else {
+                " (turn OFF Watch Airplane Mode now if needed)"
+            }
+            emitMessage("Restored bluedroid, BT, Wearable & GMS Wear state$suffix")
+            emitIntent("Galaxy Wearable is not installed") { ctx -> systemGateway.openWearable(ctx) }
         }
     }
 

@@ -269,10 +269,18 @@ fun CompanionToolsSection(
                 CardDivider()
                 BridgeActionRow(
                     title = "Install Magisk APK on Watch (ADB)",
-                    summary = adbHint ?: "Installs Magisk*.apk from /sdcard/WearBridge/watch_root/",
+                    summary = adbHint ?: "Installs Magisk*.apk (+ gw4-adb-keeper.apk) & clears Magisk setup loop",
                     summaryMaxLines = 2,
                     enabled = adbReady,
                     onClick = { onAction(AppUiAction.InstallWatchMagiskApk) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Reboot Watch (ADB)",
+                    summary = adbHint ?: "Reboot watch after DirtyFrag flash or troubleshooting",
+                    summaryMaxLines = 1,
+                    enabled = adbReady,
+                    onClick = { onAction(AppUiAction.RebootWatchAdb) },
                 )
                 CardDivider()
                 BridgeActionRow(
@@ -324,6 +332,30 @@ fun CompanionToolsSection(
                     summaryMaxLines = 2,
                     onClick = { showWatch4RootGuide = true },
                 )
+                if (adb.discoveredEndpoints.isNotEmpty()) {
+                    for (ep in adb.discoveredEndpoints) {
+                        CardDivider()
+                        BridgeActionRow(
+                            title = "Connect Discovered Watch: $ep",
+                            summary = "Tap to connect directly to mDNS endpoint",
+                            summaryMaxLines = 1,
+                            enabled = !adb.busy,
+                            onClick = { onAction(AppUiAction.ConnectWatchAdb(endpoint = ep)) },
+                        )
+                    }
+                }
+                if (adb.lastOutput.isNotBlank()) {
+                    CardDivider()
+                    val previewLines = adb.lastOutput.lines().takeLast(12).joinToString("\n")
+                    BridgeActionRow(
+                        title = "Latest Watch ADB / Root Output (Tap to Copy)",
+                        summary = previewLines,
+                        summaryMaxLines = 12,
+                        onClick = {
+                            onAction(AppUiAction.CopyText("Watch ADB Output", adb.lastOutput))
+                        },
+                    )
+                }
             }
         }
 

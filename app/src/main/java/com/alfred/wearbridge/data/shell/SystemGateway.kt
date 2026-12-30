@@ -222,31 +222,30 @@ class SystemGateway(
         val bluedroidDir = "$backupRoot/bluedroid"
         val appsDir = "$backupRoot/apps"
         val extDir = "$backupRoot/ext_data"
-        val targetPkgs = (
-            listOf(PackageNames.WEARABLE) +
-                PackageNames.PLUGIN_PACKAGES +
-                PackageNames.BLUETOOTH_PACKAGES
-            ).filter { pkg ->
-            try {
-                appContext.packageManager.getPackageInfo(pkg, 0)
-                true
-            } catch (_: Throwable) {
-                false
-            }
-        }
-        val appBackupCmds = targetPkgs.joinToString("; ") { pkg ->
+        val candidatePkgs = listOf(
+            PackageNames.WEARABLE,
+            PackageNames.SAMSUNG_ACCESSORY,
+            "com.samsung.accessory.wmanager",
+        ) + PackageNames.PLUGIN_PACKAGES + PackageNames.BLUETOOTH_PACKAGES
+
+        val appBackupCmds = candidatePkgs.joinToString("; ") { pkg ->
             "if [ -d /data/data/$pkg ]; then " +
-                "tar --exclude='cache' --exclude='code_cache' -cf $appsDir/$pkg.tar -C /data/data/$pkg .; " +
+                "am force-stop $pkg 2>/dev/null || true; " +
+                "tar --exclude='cache' --exclude='code_cache' --exclude='no_backup' -cf $appsDir/$pkg.tar -C /data/data/$pkg .; " +
                 "fi; " +
                 "if [ -d /sdcard/Android/data/$pkg ]; then " +
                 "tar --exclude='cache' -cf $extDir/$pkg.tar -C /sdcard/Android/data/$pkg .; " +
                 "fi"
         }
-        val gmsWearBackupCmd = "mkdir -p $backupRoot/gms_wear && " +
-            "for db in /data/data/${PackageNames.GMS}/databases/node.db* " +
-            "/data/data/${PackageNames.GMS}/databases/wearable* " +
-            "/data/data/${PackageNames.GMS}/databases/*cloud*wear*; do " +
-            "[ -f \"\$db\" ] && cp -f \"\$db\" $backupRoot/gms_wear/; done || true"
+        val gmsWearBackupCmd = """
+            pkill -f 'com\.google\.android\.gms\.wearable' 2>/dev/null || true
+            mkdir -p $backupRoot/gms_wear
+            rm -f $backupRoot/gms_wear/* 2>/dev/null || true
+            for db in /data/data/${PackageNames.GMS}/databases/node.db* /data/data/${PackageNames.GMS}/databases/wearable* /data/data/${PackageNames.GMS}/databases/*cloud*wear*; do
+              [ -f "${'$'}db" ] && cp -f "${'$'}db" $backupRoot/gms_wear/
+            done || true
+            echo "sdk=$(getprop ro.build.version.sdk) bt_mac=$(settings get secure bluetooth_address 2>/dev/null)" > $backupRoot/manifest.txt
+        """.trimIndent()
         return shell.exec(
             "mkdir -p $bluedroidDir $appsDir $extDir $backupRoot/gms_wear",
             "if [ ! -f /data/misc/bluedroid/bt_config.conf ]; then " +
@@ -255,28 +254,31 @@ class SystemGateway(
             "for f in /data/misc/bluedroid/bt_config.bak /data/misc/bluedroid/bt_conf.bak; do " +
                 "[ -f \"\$f\" ] && cp -f \"\$f\" $bluedroidDir/; done",
             "settings get secure bluetooth_name > $bluedroidDir/bt_name.txt 2>/dev/null || true",
-            appBackupCmds.ifEmpty { "true" },
+            appBackupCmds,
             gmsWearBackupCmd,
         )
     }
 
     /**
      * Restores `/data/misc/bluedroid` pairing keys (`1002:1002`, `0660`, `restorecon`), Bluetooth
-     * discoverable name, system Bluetooth data, Galaxy Wearable + watch plugin internal & external
-     * data, and backed-up GMS Wear OS databases from `/sdcard/WearBridge/watch_transfer_backup`.
+     * discoverable name, system Bluetooth + Samsung Accessory data, Galaxy Wearable + watch plugin
+     * internal & external data, and backed-up GMS Wear OS databases (clearing stale WAL/SHM first).
      */
     fun restoreWatchTransferState(): ShellResult {
         val backupRoot = "/sdcard/WearBridge/watch_transfer_backup"
         val bluedroidDir = "$backupRoot/bluedroid"
         val appsDir = "$backupRoot/apps"
         val extDir = "$backupRoot/ext_data"
-        val targetPkgs = listOf(PackageNames.WEARABLE) +
-            PackageNames.PLUGIN_PACKAGES +
-            PackageNames.BLUETOOTH_PACKAGES
+        val targetPkgs = listOf(
+            PackageNames.WEARABLE,
+            PackageNames.SAMSUNG_ACCESSORY,
+            "com.samsung.accessory.wmanager",
+        ) + PackageNames.PLUGIN_PACKAGES + PackageNames.BLUETOOTH_PACKAGES
         val stopCmds = targetPkgs.joinToString("; ") { "am force-stop $it 2>/dev/null || true" }
         val restoreAppsCmd = targetPkgs.joinToString("; ") { pkg ->
             "if [ -f $appsDir/$pkg.tar ] && [ -d /data/data/$pkg ]; then " +
                 "UG=\$(stat -c '%u:%g' /data/data/$pkg) && " +
+                "rm -f /data/data/$pkg/databases/*-wal /data/data/$pkg/databases/*-shm 2>/dev/null || true; " +
                 "tar -xf $appsDir/$pkg.tar -C /data/data/$pkg && " +
                 "chown -R \"\$UG\" /data/data/$pkg && " +
                 "restorecon -R /data/data/$pkg 2>/dev/null || true; " +
@@ -286,12 +288,20 @@ class SystemGateway(
                 "tar -xf $extDir/$pkg.tar -C /sdcard/Android/data/$pkg 2>/dev/null || true; " +
                 "fi"
         }
-        val gmsWearRestoreCmd = "if [ -d $backupRoot/gms_wear ] && [ -d /data/data/${PackageNames.GMS}/databases ]; then " +
-            "GMS_UG=\$(stat -c '%u:%g' /data/data/${PackageNames.GMS}/databases) && " +
-            "for db in $backupRoot/gms_wear/*; do " +
-            "[ -f \"\$db\" ] && cp -f \"\$db\" /data/data/${PackageNames.GMS}/databases/; done && " +
-            "chown \"\$GMS_UG\" /data/data/${PackageNames.GMS}/databases/* 2>/dev/null || true && " +
-            "restorecon -R /data/data/${PackageNames.GMS}/databases 2>/dev/null || true; fi"
+        val gmsWearRestoreCmd = """
+            if [ -d $backupRoot/gms_wear ] && [ -d /data/data/${PackageNames.GMS}/databases ]; then
+              pkill -f 'com\.google\.android\.gms\.wearable' 2>/dev/null || true
+              pkill -f 'com\.google\.android\.gms\.persistent' 2>/dev/null || true
+              GMS_UG=$(stat -c '%u:%g' /data/data/${PackageNames.GMS}/databases)
+              rm -f /data/data/${PackageNames.GMS}/databases/node.db* /data/data/${PackageNames.GMS}/databases/wearable* /data/data/${PackageNames.GMS}/databases/*cloud*wear* 2>/dev/null || true
+              for db in $backupRoot/gms_wear/*; do
+                [ -f "${'$'}db" ] && cp -f "${'$'}db" /data/data/${PackageNames.GMS}/databases/
+              done
+              chown "${'$'}GMS_UG" /data/data/${PackageNames.GMS}/databases/node.db* /data/data/${PackageNames.GMS}/databases/wearable* 2>/dev/null || true
+              chmod 0660 /data/data/${PackageNames.GMS}/databases/node.db* /data/data/${PackageNames.GMS}/databases/wearable* 2>/dev/null || true
+              restorecon -R /data/data/${PackageNames.GMS}/databases 2>/dev/null || true
+            fi
+        """.trimIndent()
         return shell.exec(
             "if [ ! -f $bluedroidDir/bt_config.conf ]; then " +
                 "echo 'Backup not found at $bluedroidDir/bt_config.conf'; exit 1; fi",
@@ -328,23 +338,24 @@ class SystemGateway(
         val prefsPatchScript = """
             am force-stop $wearablePkg 2>/dev/null || true
             for p in $plugins; do am force-stop "${'$'}p" 2>/dev/null || true; done
+            patched_count=0
             for pkg in $wearablePkg $plugins; do
               sp="/data/data/${'$'}pkg/shared_prefs"
               [ -d "${'$'}sp" ] || continue
               ug=${'$'}(stat -c '%u:%g' "/data/data/${'$'}pkg")
               for f in "${'$'}sp"/*.xml; do
                 [ -f "${'$'}f" ] || continue
-                sed -i -E 's/(name="[^"]*(esim|beta_esim|test_mode|mobile_plan_test)[^"]*" value=")false"/\1true"/gI' "${'$'}f" 2>/dev/null || true
+                sed -i -E 's/(name="[^"]*(esim|beta_esim|test_mode|mobile_plan_test)[^"]*"[[:space:]]+value=")false"/\1true"/gI' "${'$'}f" 2>/dev/null || true
               done
               if [ "${'$'}pkg" = "$wearablePkg" ]; then
                 dev_pref="${'$'}sp/wearable_dev_prefs.xml"
-                if [ ! -f "${'$'}dev_pref" ]; then
-                  printf '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map>\n    <boolean name="is_esim_test_mode" value="true" />\n    <boolean name="beta_esim_activation" value="true" />\n</map>\n' > "${'$'}dev_pref"
-                fi
+                printf '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map>\n    <boolean name="is_esim_test_mode" value="true" />\n    <boolean name="beta_esim_activation" value="true" />\n</map>\n' > "${'$'}dev_pref"
               fi
               chown -R "${'$'}ug" "${'$'}sp" 2>/dev/null || true
               restorecon -R "${'$'}sp" 2>/dev/null || true
+              patched_count=${'$'}((patched_count + 1))
             done
+            echo "Patched eSIM test preferences across ${'$'}patched_count package(s)"
         """.trimIndent()
         return shell.exec(prefsPatchScript, wifiCmd)
     }

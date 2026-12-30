@@ -188,15 +188,19 @@ class WatchAdbRepository(
         val watchCmd = buildString {
             append("svc nfc enable 2>/dev/null || true; ")
             append("settings put global nfc_on 1 2>/dev/null || true; ")
+            append("settings put secure nfc_payment_default_component com.google.android.apps.walletnfcrel/com.google.android.gms.tapandpay.hce.service.TpHceService 2>/dev/null || true; ")
+            append("pm grant ${PackageNames.GOOGLE_WALLET} android.permission.NFC 2>/dev/null || true; ")
+            append("echo NFC_STATE=\$(settings get global nfc_on 2>/dev/null); ")
+            append("echo PAY_DEFAULT=\$(settings get secure nfc_payment_default_component 2>/dev/null); ")
             append("if pm path ${PackageNames.GOOGLE_WALLET} >/dev/null 2>&1; then ")
             append("echo 'Google Wallet installed; opening NFC Payment settings'; ")
-            append("am start -a android.settings.NFC_PAYMENT_SETTINGS 2>/dev/null || true; ")
+            append("am start -a android.settings.NFC_PAYMENT_SETTINGS 2>/dev/null || monkey -p ${PackageNames.GOOGLE_WALLET} -c android.intent.category.LAUNCHER 1 2>/dev/null || true; ")
             append("else ")
-            append("echo 'Google Wallet missing; opening Play Store on watch'; ")
+            append("echo 'Google Wallet missing; opening Play Store on watch (ensure watch screen lock PIN/Pattern is set)'; ")
             append("am start -a android.intent.action.VIEW -d 'market://details?id=${PackageNames.GOOGLE_WALLET}' 2>/dev/null || true; ")
             append("fi")
         }
-        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 20L)
+        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 25L)
         val summary = if (res.ok) "Watch NFC enabled & Google Wallet configured" else "Watch Wallet setup failed: ${res.text}"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to summary
@@ -207,18 +211,27 @@ class WatchAdbRepository(
         _state.update { it.copy(busy = true, statusText = "Configuring Health Platform Dev Mode & ADB keeper on watch…") }
         val watchCmd = buildString {
             append("settings put global adb_wifi_enabled 1 2>/dev/null || true; ")
+            append("settings put global adb_allowed_connection_time 0 2>/dev/null || true; ")
             append("pm grant com.gw4root.adbkeeper android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true; ")
             append("settings put global health_platform_developer_mode 1 2>/dev/null || true; ")
             append("settings put secure health_platform_developer_mode 1 2>/dev/null || true; ")
-            append("for p in \$(pm list packages | cut -d: -f2 | grep -E 'shealthmonitor|\\.shm\$'); do ")
-            append("pm grant \$p android.permission.BODY_SENSORS 2>/dev/null || true; ")
-            append("pm grant \$p android.permission.ACTIVITY_RECOGNITION 2>/dev/null || true; ")
-            append("pm grant \$p android.permission.HIGH_SAMPLING_RATE_SENSORS 2>/dev/null || true; ")
-            append("appops set \$p SYSTEM_ALERT_WINDOW allow 2>/dev/null || true; ")
+            append("settings put global wear_health_platform_dev_mode 1 2>/dev/null || true; ")
+            append("for p in \$(pm list packages | cut -d: -f2 | grep -E 'shealthmonitor|\\.shm\$|\\.shmbridge|wear\\.shealth|watchdirtyfrag'); do ")
+            append("dumpsys deviceidle whitelist +\"\$p\" 2>/dev/null || true; ")
+            append("appops set \"\$p\" RUN_IN_BACKGROUND allow 2>/dev/null || true; ")
+            append("appops set \"\$p\" RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true; ")
+            append("appops set \"\$p\" SYSTEM_ALERT_WINDOW allow 2>/dev/null || true; ")
+            append("pm grant \"\$p\" android.permission.BODY_SENSORS 2>/dev/null || true; ")
+            append("pm grant \"\$p\" android.permission.BODY_SENSORS_BACKGROUND 2>/dev/null || true; ")
+            append("pm grant \"\$p\" android.permission.ACTIVITY_RECOGNITION 2>/dev/null || true; ")
+            append("pm grant \"\$p\" android.permission.HIGH_SAMPLING_RATE_SENSORS 2>/dev/null || true; ")
+            append("pm grant \"\$p\" android.permission.POST_NOTIFICATIONS 2>/dev/null || true; ")
             append("done; ")
-            append("echo 'Health Platform dev mode & sensor permissions applied'")
+            append("echo ADB_TIMEOUT=\$(settings get global adb_allowed_connection_time); ")
+            append("echo HP_DEV_GLOBAL=\$(settings get global health_platform_developer_mode); ")
+            append("echo 'Health Platform dev mode, ADB keeper, Doze whitelist & sensor permissions applied'")
         }
-        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 25L)
+        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 30L)
         val summary = if (res.ok) "Watch ADB keeper, Health Platform Dev Mode & sensor permissions applied" else "Watch dev setup failed: ${res.text}"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to summary
@@ -264,6 +277,22 @@ class WatchAdbRepository(
         return res.ok to (res.text.ifBlank { summary })
     }
 
+    fun rebootWatch(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Rebooting $serial…") }
+        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} reboot", timeoutSec = 15L)
+        val summary = if (res.ok) "Rebooting watch ($serial)…" else "Watch reboot failed: ${res.text}"
+        _state.update {
+            it.copy(
+                busy = false,
+                connected = if (res.ok) false else it.connected,
+                statusText = summary,
+                lastOutput = res.text.ifBlank { summary },
+            )
+        }
+        return res.ok to summary
+    }
+
     fun checkWatch4RootReadiness(): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         _state.update { it.copy(busy = true, statusText = "Checking Watch4 One UI 8 root readiness…") }
@@ -286,12 +315,17 @@ class WatchAdbRepository(
         )
         val buildLine = watchRes.text.lines().firstOrNull { it.startsWith("BUILD=") }?.substringAfter('=').orEmpty()
         val lockedLine = watchRes.text.lines().firstOrNull { it.startsWith("FLASH_LOCKED=") }?.substringAfter('=').orEmpty()
+        val load1m = watchRes.text.lines().firstOrNull { it.startsWith("LOADAVG=") }
+            ?.substringAfter('=')?.trim()?.substringBefore(' ')?.toDoubleOrNull() ?: 0.0
         val warnings = buildList {
             if (buildLine.isNotBlank() && !buildLine.endsWith("JZG3")) {
                 add("WARNING: Build '$buildLine' is not R860XXS2JZG3/R870XXS2JZG3 — stock DirtyFrag binaries will NOT match this kernel!")
             }
             if (lockedLine == "1") {
                 add("WARNING: Bootloader is still LOCKED (ro.boot.flash.locked=1). Unlock bootloader first!")
+            }
+            if (load1m > 3.5) {
+                add("NOTICE: Watch CPU load is high ($load1m). Wait 1–2 min after boot before running DirtyFrag so SA processes don't stall in state D.")
             }
         }
         val combined = buildString {
@@ -311,44 +345,45 @@ class WatchAdbRepository(
 
     fun patchWatchBootOnWatch(): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
-        _state.update { it.copy(busy = true, statusText = "Preparing & patching boot.img on watch (armeabi-v7a)…") }
+        _state.update { it.copy(busy = true, statusText = "Extracting Magisk armeabi-v7a & patching boot.img on watch…") }
+
+        extractMagiskArmeabiTools(File(WATCH_ROOT_DIR))
+
         val prepCmd = buildString {
             append("mkdir -p ${shellQuote(WATCH_ROOT_DIR)} && ")
+            append("if [ ! -f ${shellQuote("$WATCH_ROOT_DIR/boot.img")} ] && [ ! -f ${shellQuote("$WATCH_ROOT_DIR/boot.img.lz4")} ] && ls ${shellQuote(WATCH_ROOT_DIR)}/AP_*.tar.md5 >/dev/null 2>&1; then ")
+            append("AP_TAR=\$(ls -1 ${shellQuote(WATCH_ROOT_DIR)}/AP_*.tar.md5 | head -n 1); ")
+            append("tar -xf \"\$AP_TAR\" -C ${shellQuote(WATCH_ROOT_DIR)} boot.img.lz4 2>/dev/null || true; ")
+            append("fi && ")
             append("if [ ! -f ${shellQuote("$WATCH_ROOT_DIR/boot.img")} ] && [ -f ${shellQuote("$WATCH_ROOT_DIR/boot.img.lz4")} ] && command -v lz4 >/dev/null 2>&1; then ")
             append("lz4 -d -f ${shellQuote("$WATCH_ROOT_DIR/boot.img.lz4")} ${shellQuote("$WATCH_ROOT_DIR/boot.img")}; ")
-            append("elif [ ! -f ${shellQuote("$WATCH_ROOT_DIR/boot.img")} ] && ls ${shellQuote(WATCH_ROOT_DIR)}/AP_*.tar.md5 >/dev/null 2>&1 && command -v lz4 >/dev/null 2>&1; then ")
-            append("AP_TAR=\$(ls -1 ${shellQuote(WATCH_ROOT_DIR)}/AP_*.tar.md5 | head -n 1); ")
-            append("tar -xf \"\$AP_TAR\" -C ${shellQuote(WATCH_ROOT_DIR)} boot.img.lz4 && ")
-            append("lz4 -d -f ${shellQuote("$WATCH_ROOT_DIR/boot.img.lz4")} ${shellQuote("$WATCH_ROOT_DIR/boot.img")}; ")
             append("fi && ")
-            append("if [ ! -f ${shellQuote("$WATCH_ROOT_DIR/boot_patch.sh")} ]; then ")
-            append("MAGISK_APK=\$(ls -1 ${shellQuote(WATCH_ROOT_DIR)}/*[Mm]agisk*.apk 2>/dev/null | head -n 1); ")
-            append("if [ -n \"\$MAGISK_APK\" ] && command -v unzip >/dev/null 2>&1; then ")
-            append("mkdir -p ${shellQuote("$WATCH_ROOT_DIR/magisk-patch")} && ")
-            append("unzip -o -j \"\$MAGISK_APK\" assets/boot_patch.sh assets/util_functions.sh assets/stub.apk -d ${shellQuote("$WATCH_ROOT_DIR/magisk-patch")} >/dev/null && ")
-            append("unzip -p \"\$MAGISK_APK\" lib/armeabi-v7a/libmagiskboot.so > ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/magiskboot")} && ")
-            append("unzip -p \"\$MAGISK_APK\" lib/armeabi-v7a/libmagiskinit.so > ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/magiskinit")} && ")
-            append("unzip -p \"\$MAGISK_APK\" lib/armeabi-v7a/libmagisk32.so > ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/magisk32")}; ")
-            append("fi; fi && ")
-            append("test -f ${shellQuote("$WATCH_ROOT_DIR/boot.img")} && (test -f ${shellQuote("$WATCH_ROOT_DIR/boot_patch.sh")} || test -f ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/boot_patch.sh")})")
+            append("if [ -f ${shellQuote("$WATCH_ROOT_DIR/boot_patch.sh")} ]; then sed -i 's/\\r\$//' ${shellQuote("$WATCH_ROOT_DIR/boot_patch.sh")} 2>/dev/null || true; fi && ")
+            append("if [ -f ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/boot_patch.sh")} ]; then sed -i 's/\\r\$//' ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/boot_patch.sh")} 2>/dev/null || true; fi && ")
+            append("(test -f ${shellQuote("$WATCH_ROOT_DIR/boot.img")} || test -f ${shellQuote("$WATCH_ROOT_DIR/boot.img.lz4")}) && ")
+            append("(test -f ${shellQuote("$WATCH_ROOT_DIR/boot_patch.sh")} || test -f ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/boot_patch.sh")})")
         }
-        val stageCheck = shell.exec(prepCmd, timeoutSec = 30L)
+        val stageCheck = shell.exec(prepCmd, timeoutSec = 35L)
         if (!stageCheck.ok) {
-            val msg = "Missing boot.img (or AP_*.tar.md5 + lz4) or Magisk*.apk / boot_patch.sh in $WATCH_ROOT_DIR"
+            val msg = "Missing boot.img/boot.img.lz4/AP_*.tar.md5 or Magisk*.apk/boot_patch.sh in $WATCH_ROOT_DIR"
             _state.update { it.copy(busy = false, statusText = msg, lastOutput = stageCheck.text) }
             return false to msg
         }
         val cmds = buildString {
             append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'rm -rf /data/local/tmp/magisk-patch && mkdir -p /data/local/tmp/magisk-patch' && ")
             append("if [ -d ${shellQuote("$WATCH_ROOT_DIR/magisk-patch")} ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/.")} /data/local/tmp/magisk-patch/; fi && ")
-            append("for f in boot_patch.sh util_functions.sh magiskboot magiskinit magisk32 stub.apk boot.img; do ")
+            append("for f in boot_patch.sh util_functions.sh magiskboot magiskinit magisk32 stub.apk boot.img boot.img.lz4; do ")
             append("if [ -f ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" /data/local/tmp/magisk-patch/\"\$f\"; fi; ")
             append("done && ")
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'cd /data/local/tmp/magisk-patch && chmod 0755 * 2>/dev/null || true; BOOTMODE=false sh boot_patch.sh boot.img' && ")
+            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'cd /data/local/tmp/magisk-patch && chmod 0755 * 2>/dev/null || true; ")
+            append("if [ ! -s boot.img ] && [ -s boot.img.lz4 ]; then ./magiskboot decompress boot.img.lz4 boot.img; fi && ")
+            append("echo WATCH_BOOT_SHA256=\$(sha256sum boot.img | cut -d\" \" -f1) && ")
+            append("BOOTMODE=false sh boot_patch.sh boot.img && test -s new-boot.img' && ")
             append("${shellQuote(adbBin)} -s ${shellQuote(serial)} pull /data/local/tmp/magisk-patch/new-boot.img ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} && ")
-            append("cp -f ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")}")
+            append("cp -f ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")} && ")
+            append("test -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")}")
         }
-        val res = shell.exec(cmds, timeoutSec = 90L)
+        val res = shell.exec(cmds, timeoutSec = 120L)
         val summary = if (res.ok) "Patched boot.img on watch -> $WATCH_ROOT_DIR/magisk-boot.img" else "On-watch boot patch failed"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
@@ -358,10 +393,11 @@ class WatchAdbRepository(
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         _state.update { it.copy(busy = true, statusText = "Verifying Watch4 model, JZG3 build & bootloader before DirtyFrag…") }
         val probe = probeWatchProperties(adbBin, serial)
-        val lockCheck = shell.exec(
-            "${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'getprop ro.boot.flash.locked'",
+        val preRes = shell.exec(
+            "${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'echo LOCKED=\$(getprop ro.boot.flash.locked); echo LOAD=\$(cat /proc/loadavg 2>/dev/null)'",
             timeoutSec = 8L,
-        ).text.trim()
+        ).text
+        val lockCheck = preRes.lines().firstOrNull { it.startsWith("LOCKED=") }?.substringAfter('=').orEmpty().trim()
         if (probe.displayId.isNotBlank() && !probe.displayId.endsWith("JZG3")) {
             val msg = "Aborted: Build '${probe.displayId}' is not JZG3 (DirtyFrag binaries only match R860XXS2JZG3/R870XXS2JZG3)"
             _state.update { it.copy(busy = false, statusText = msg) }
@@ -381,7 +417,7 @@ class WatchAdbRepository(
             "SRC_DIR=${shellQuote(WATCH_ROOT_DIR)}; " +
                 "if [ -d ${shellQuote(modelDir)} ]; then SRC_DIR=${shellQuote(modelDir)}; fi; " +
                 "test -f \"\$SRC_DIR/dirtyfrag_exploit\" && test -f \"\$SRC_DIR/classes.dex\" && test -f \"\$SRC_DIR/dirtyfrag.ko\" && " +
-                "(test -f ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} || test -f ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")})",
+                "(test -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} || test -s ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")})",
             timeoutSec = 5L,
         )
         if (!stageCheck.ok) {
@@ -399,15 +435,19 @@ class WatchAdbRepository(
             append("if [ -f \"\$SRC_DIR/\$f\" ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push \"\$SRC_DIR/\$f\" /data/local/tmp/\"\$f\"; ")
             append("elif [ -f ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" /data/local/tmp/\"\$f\"; fi; ")
             append("done && ")
-            append("if [ -f ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} /data/local/tmp/magisk-boot.img; ")
+            append("if [ -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} /data/local/tmp/magisk-boot.img; ")
             append("else ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")} /data/local/tmp/magisk-boot.img; fi && ")
             append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'chmod 0755 /data/local/tmp/dirtyfrag_exploit /data/local/tmp/splicehelper /data/local/tmp/dfroot_bootstrap 2>/dev/null || true; ")
             append("rm -f /data/local/tmp/df_setup.log; ")
             append("CLASSPATH=/data/local/tmp/classes.dex app_process /data/local/tmp DirtyFragSetup >/data/local/tmp/df_setup.log 2>&1 & ")
-            append("SETUP_PID=\$!; sleep 3; /data/local/tmp/dirtyfrag_exploit; EX_CODE=\$?; kill \$SETUP_PID 2>/dev/null || true; exit \$EX_CODE'")
+            append("SETUP_PID=\$!; sleep 3; /data/local/tmp/dirtyfrag_exploit; EX_CODE=\$?; ")
+            append("kill \$SETUP_PID 2>/dev/null || true; ")
+            append("echo \"=== /dev markers ===\"; ls -la /dev/df* 2>/dev/null || echo none; ")
+            append("echo \"=== df_setup.log ===\"; tail -n 20 /data/local/tmp/df_setup.log 2>/dev/null || true; ")
+            append("exit \$EX_CODE'")
         }
-        val res = shell.exec(cmds, timeoutSec = 330L)
-        val summary = if (res.ok) "DirtyFrag exploit completed on $serial — reboot watch if prompted" else "DirtyFrag exploit failed"
+        val res = shell.exec(cmds, timeoutSec = 340L)
+        val summary = if (res.ok) "DirtyFrag exploit completed on $serial — tap Reboot Watch" else "DirtyFrag exploit failed (reboot watch before retrying)"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
     }
@@ -431,7 +471,12 @@ class WatchAdbRepository(
             append("${shellQuote(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote("$WATCH_ROOT_DIR/gw4-adb-keeper.apk")} && ")
             append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'pm grant com.gw4root.adbkeeper android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true'; ")
             append("fi; ")
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'if su -c id >/dev/null 2>&1; then pm clear com.topjohnwu.magisk 2>/dev/null || true; monkey -p com.topjohnwu.magisk -c android.intent.category.LAUNCHER 1 2>/dev/null || true; fi'")
+            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'echo MAGISK_SU=\$(su -c id 2>/dev/null || echo inactive); ")
+            append("if su -c id >/dev/null 2>&1; then ")
+            append("rm -rf /data/local/tmp/magisk-patch /data/local/tmp/dirtyfrag* /data/local/tmp/dfroot_bootstrap /data/local/tmp/df_setup.log /data/local/tmp/classes.dex /data/local/tmp/splicehelper /data/local/tmp/magisk-boot.img 2>/dev/null || true; ")
+            append("pm clear com.topjohnwu.magisk 2>/dev/null || true; ")
+            append("monkey -p com.topjohnwu.magisk -c android.intent.category.LAUNCHER 1 2>/dev/null || true; ")
+            append("fi'")
         }
         val res = shell.exec(cmds, timeoutSec = 60L)
         val summary = if (res.ok) "Installed Magisk APK (& ADB Keeper if present) on $serial" else "Magisk APK install failed"
@@ -439,14 +484,76 @@ class WatchAdbRepository(
         return res.ok to (res.text.ifBlank { summary })
     }
 
+    private fun extractMagiskArmeabiTools(rootDir: File) {
+        try {
+            if (!rootDir.exists()) rootDir.mkdirs()
+            val outDir = File(rootDir, "magisk-patch")
+            val apkFile = rootDir.listFiles()
+                ?.firstOrNull { it.isFile && it.name.contains("magisk", ignoreCase = true) && it.name.endsWith(".apk", ignoreCase = true) }
+                ?: return
+            val targetMap = mapOf(
+                "assets/boot_patch.sh" to "boot_patch.sh",
+                "assets/util_functions.sh" to "util_functions.sh",
+                "assets/stub.apk" to "stub.apk",
+                "lib/armeabi-v7a/libmagiskboot.so" to "magiskboot",
+                "lib/armeabi-v7a/libmagiskinit.so" to "magiskinit",
+                "lib/armeabi-v7a/libmagisk32.so" to "magisk32",
+            )
+            if (!outDir.exists()) outDir.mkdirs()
+            ZipFile(apkFile).use { zip ->
+                for ((entryPath, destName) in targetMap) {
+                    val entry = zip.getEntry(entryPath) ?: continue
+                    val destFile = File(outDir, destName)
+                    if (!destFile.exists() || destFile.length() == 0L) {
+                        zip.getInputStream(entry).use { input ->
+                            destFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Fall back to shell/manual files if direct storage access is restricted by scoped storage.
+        }
+    }
+
     private fun ensureReadyEndpoint(): Pair<String, String>? {
         val adbBin = _state.value.adbPath ?: resolveAdbBinary() ?: return null
-        val endpoint = _state.value.endpoint.trim()
-        if (endpoint.isBlank() || !SAFE_ENDPOINT_REGEX.matches(endpoint)) return null
-        if (!_state.value.connected) {
-            shell.exec("${shellQuote(adbBin)} connect ${shellQuote(endpoint)}", timeoutSec = 10L)
+        val saved = _state.value.endpoint.trim()
+
+        // 1. Check already-connected network ADB devices first (ports change on Wear OS reboot).
+        val devRes = shell.exec("${shellQuote(adbBin)} devices 2>/dev/null || true", timeoutSec = 5L)
+        val onlineNet = devRes.text.lines()
+            .mapNotNull { line ->
+                val parts = line.trim().split(Regex("\\s+"))
+                if (parts.size >= 2 && parts[1] == "device" && SAFE_ENDPOINT_REGEX.matches(parts[0])) parts[0] else null
+            }
+        if (saved.isNotBlank() && saved in onlineNet) {
+            return adbBin to saved
         }
-        return adbBin to endpoint
+        val firstOnline = onlineNet.firstOrNull()
+        if (firstOnline != null) {
+            setEndpoint(firstOnline)
+            return adbBin to firstOnline
+        }
+
+        // 2. Try saved endpoint, then fall back to live mDNS service discovery.
+        if (saved.isNotBlank() && SAFE_ENDPOINT_REGEX.matches(saved)) {
+            val connRes = shell.exec("${shellQuote(adbBin)} connect ${shellQuote(saved)}", timeoutSec = 8L)
+            if (connRes.ok && !connRes.text.contains("failed", ignoreCase = true) && !connRes.text.contains("cannot", ignoreCase = true)) {
+                return adbBin to saved
+            }
+        }
+        val mdns = discoverMdnsEndpoints(adbBin)
+        for (candidate in mdns) {
+            val connRes = shell.exec("${shellQuote(adbBin)} connect ${shellQuote(candidate)}", timeoutSec = 8L)
+            if (connRes.ok && !connRes.text.contains("failed", ignoreCase = true) && !connRes.text.contains("cannot", ignoreCase = true)) {
+                setEndpoint(candidate)
+                return adbBin to candidate
+            }
+        }
+        return if (saved.isNotBlank() && SAFE_ENDPOINT_REGEX.matches(saved)) adbBin to saved else null
     }
 
     private fun resolveAdbBinary(): String? {

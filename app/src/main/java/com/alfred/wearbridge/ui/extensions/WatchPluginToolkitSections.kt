@@ -893,6 +893,31 @@ fun WatchPluginToolkitSections(
                     enabled = adb.connected && !adb.busy,
                     onClick = { showAdbShellDialog = true },
                 )
+                ToolkitCommandChip(
+                    text = "Check Watch4 Root",
+                    enabled = adb.connected && !adb.busy,
+                    onClick = { onAction(AppUiAction.CheckWatch4RootReadiness) },
+                )
+                ToolkitCommandChip(
+                    text = "Patch boot.img (Watch)",
+                    enabled = adb.connected && !adb.busy,
+                    onClick = { onAction(AppUiAction.PatchWatchBootOnWatch) },
+                )
+                ToolkitCommandChip(
+                    text = "Run DirtyFrag Exploit",
+                    enabled = adb.connected && !adb.busy,
+                    onClick = { onAction(AppUiAction.RunWatchDirtyFragExploit) },
+                )
+                ToolkitCommandChip(
+                    text = "Install Magisk APK",
+                    enabled = adb.connected && !adb.busy,
+                    onClick = { onAction(AppUiAction.InstallWatchMagiskApk) },
+                )
+                ToolkitCommandChip(
+                    text = "Reboot Watch",
+                    enabled = adb.connected && !adb.busy,
+                    onClick = { onAction(AppUiAction.RebootWatchAdb) },
+                )
             }
 
             if (adb.lastOutput.isNotBlank()) {

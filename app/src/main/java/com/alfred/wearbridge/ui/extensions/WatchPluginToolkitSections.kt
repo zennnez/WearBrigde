@@ -94,6 +94,8 @@ fun WatchPluginToolkitSections(
     var showGestureDialog by remember { mutableStateOf(false) }
     var showBgSuppressDialog by remember { mutableStateOf(false) }
     var showDebloatPresetsDialog by remember { mutableStateOf(false) }
+    var showAdbConnectDialog by remember { mutableStateOf(false) }
+    var showAdbShellDialog by remember { mutableStateOf(false) }
 
     val silentApkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -811,6 +813,101 @@ fun WatchPluginToolkitSections(
                 )
             }
         }
+
+        // =====================================================================
+        // Accordion 5: Wireless ADB & Watch Automation (Direct Watch Commands)
+        // =====================================================================
+        val adb = state.watchAdb
+        val canWatchAutomation = canSend || (adb.connected && !adb.busy)
+        CollapsibleSectionCard(
+            title = "Wireless ADB & Watch Automation",
+            subtitle = if (adb.connected) {
+                "Connected: ${adb.watchModel.ifBlank { adb.endpoint }} · ${adb.firmwareDisplayId}"
+            } else {
+                "Run Watch4/LibreWrist/Wallet/Debloat commands over Wi-Fi ADB or WatchLink"
+            },
+            icon = WearBridgeIcons.WatchTerminal,
+            iconTint = colors.primary,
+            iconContainer = colors.primaryContainer,
+            initiallyExpanded = false,
+        ) {
+            ToolkitSubBlock(
+                title = "Wireless ADB Connection",
+                subtitle = adb.statusText,
+            ) {
+                ToolkitCommandChip(
+                    text = "Discover / Refresh",
+                    enabled = !adb.busy,
+                    onClick = { onAction(AppUiAction.RefreshWatchAdb) },
+                )
+                ToolkitCommandChip(
+                    text = if (adb.connected) "Reconnect ADB" else "Pair / Connect IP",
+                    enabled = !adb.busy,
+                    onClick = { showAdbConnectDialog = true },
+                )
+                for (ep in adb.discoveredEndpoints) {
+                    ToolkitCommandChip(
+                        text = "Connect $ep",
+                        enabled = !adb.busy,
+                        onClick = { onAction(AppUiAction.ConnectWatchAdb(endpoint = ep)) },
+                    )
+                }
+            }
+
+            if (adb.connected) {
+                Text(
+                    text = "Model: ${adb.watchModel.ifBlank { "-" }} · Build: ${adb.firmwareDisplayId.ifBlank { "-" }} · CSC: ${adb.cscSalesCode.ifBlank { "-" }} · Root: ${if (adb.watchRootActive) "Magisk Active" else "No"}",
+                    style = WearBridgeTheme.typography.monoMeta,
+                    color = colors.inkSecondary,
+                )
+            }
+
+            CardDivider()
+
+            ToolkitSubBlock(
+                title = "Automated Watch Provisioning (WatchLink or ADB)",
+                subtitle = "Automates Health Platform Dev Mode, ADB Keeper, Google Wallet & LibreWrist SHM",
+            ) {
+                ToolkitCommandChip(
+                    text = "Health Platform Dev + ADB Keeper",
+                    enabled = canWatchAutomation,
+                    onClick = { onAction(AppUiAction.SetupWatchDevAndHealthPlatform) },
+                )
+                ToolkitCommandChip(
+                    text = "Setup Google Wallet + NFC",
+                    enabled = canWatchAutomation,
+                    onClick = { onAction(AppUiAction.SetupWatchGoogleWallet) },
+                )
+                ToolkitCommandChip(
+                    text = "Disable Stock Watch SHM",
+                    enabled = canWatchAutomation,
+                    onClick = { onAction(AppUiAction.ToggleStockWatchShm(disableForLibreWrist = true)) },
+                )
+                ToolkitCommandChip(
+                    text = "Enable Stock Watch SHM",
+                    enabled = canWatchAutomation,
+                    onClick = { onAction(AppUiAction.ToggleStockWatchShm(disableForLibreWrist = false)) },
+                )
+                ToolkitCommandChip(
+                    text = "Run Watch Shell Command",
+                    enabled = adb.connected && !adb.busy,
+                    onClick = { showAdbShellDialog = true },
+                )
+            }
+
+            if (adb.lastOutput.isNotBlank()) {
+                Text(
+                    text = adb.lastOutput.lines().takeLast(6).joinToString("\n"),
+                    style = WearBridgeTheme.typography.monoMeta,
+                    color = colors.inkSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(WearBridgeTokens.ChipShape)
+                        .background(colors.well)
+                        .padding(10.dp),
+                )
+            }
+        }
     }
 
     // Confirm Dialog for sensitive actions
@@ -840,14 +937,39 @@ fun WatchPluginToolkitSections(
         },
     )
 
-    // Dialog 1b: UAD / GitHub Watch Debloat Presets
+    // Dialog 1b: UAD / GitHub Watch Debloat Presets (Batch WatchLink + Wireless ADB + Script Copy)
     DebloatPresetsDialog(
         show = showDebloatPresetsDialog,
         canSendWatchLink = canSend,
+        adbConnected = state.watchAdb.connected && !state.watchAdb.busy,
         onDismiss = { showDebloatPresetsDialog = false },
         onRunPackageAction = { action, pkg ->
             showDebloatPresetsDialog = false
             dispatch(WatchPluginCommand.PACKAGE_MANAGE, argsObj("action" to action, "pkg" to pkg))
+        },
+        onRunBatchPreset = { presetId, restore, preferAdb ->
+            showDebloatPresetsDialog = false
+            onAction(AppUiAction.RunWatchDebloatPreset(presetId = presetId, restore = restore, preferAdb = preferAdb))
+        },
+    )
+
+    AdbConnectDialog(
+        show = showAdbConnectDialog,
+        initialEndpoint = state.watchAdb.endpoint,
+        onDismiss = { showAdbConnectDialog = false },
+        onConnect = { ep, pairEp, pairCode ->
+            showAdbConnectDialog = false
+            onAction(AppUiAction.ConnectWatchAdb(endpoint = ep, pairEndpoint = pairEp, pairCode = pairCode))
+        },
+    )
+
+    AdbShellDialog(
+        show = showAdbShellDialog,
+        watchRootActive = state.watchAdb.watchRootActive,
+        onDismiss = { showAdbShellDialog = false },
+        onRun = { cmd, asRoot ->
+            showAdbShellDialog = false
+            onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = asRoot))
         },
     )
 
@@ -1568,8 +1690,10 @@ private fun CustomBgSuppressDialog(
 private fun DebloatPresetsDialog(
     show: Boolean,
     canSendWatchLink: Boolean,
+    adbConnected: Boolean,
     onDismiss: () -> Unit,
     onRunPackageAction: (action: String, pkg: String) -> Unit,
+    onRunBatchPreset: (presetId: String, restore: Boolean, preferAdb: Boolean) -> Unit,
 ) {
     val colors = WearBridgeTheme.colors
     val type = WearBridgeTheme.typography
@@ -1577,13 +1701,17 @@ private fun DebloatPresetsDialog(
     val clipboard = LocalClipboardManager.current
     var selectedId by remember(show) { mutableStateOf(WatchDebloatCatalog.PRESETS.first().id) }
     var copiedMessage by remember(show) { mutableStateOf<String?>(null) }
+    var preferAdb by remember(show, adbConnected, canSendWatchLink) {
+        mutableStateOf(adbConnected || !canSendWatchLink)
+    }
     val preset = WatchDebloatCatalog.PRESETS.firstOrNull { it.id == selectedId }
         ?: WatchDebloatCatalog.PRESETS.first()
+    val canRunBatch = if (preferAdb) adbConnected else canSendWatchLink
 
     WindowDialog(
         show = show,
         title = "UAD / GitHub Watch Debloat",
-        summary = "Select a curated Galaxy Watch debloat preset. Tap a package to freeze via WatchLink, or copy the Wireless ADB script.",
+        summary = "Run curated Galaxy Watch debloat presets directly on your watch via Wireless ADB or WatchLink, or copy the script.",
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1627,6 +1755,37 @@ private fun DebloatPresetsDialog(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val transportOptions = listOf(
+                    true to if (adbConnected) "Transport: Wireless ADB" else "Wireless ADB (Offline)",
+                    false to if (canSendWatchLink) "Transport: WatchLink" else "WatchLink (Offline)",
+                )
+                for ((isAdb, label) in transportOptions) {
+                    val selected = preferAdb == isAdb
+                    Box(
+                        modifier = Modifier
+                            .clip(WearBridgeTokens.PillShape)
+                            .background(if (selected) colors.primaryContainer else colors.well)
+                            .border(
+                                width = if (selected) WearBridgeTokens.SelectedBorder else WearBridgeTokens.HairlineBorder,
+                                color = if (selected) colors.primary else colors.controlBorder,
+                                shape = WearBridgeTokens.PillShape,
+                            )
+                            .clickable(role = Role.Tab) { preferAdb = isAdb }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            style = type.badge.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                            color = if (selected) colors.onPrimaryContainer else colors.inkSecondary,
+                        )
+                    }
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 for (pkg in preset.packages) {
                     ToolkitCommandChip(
                         text = "Freeze ${pkg.label}",
@@ -1647,13 +1806,30 @@ private fun DebloatPresetsDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
+                    text = "Freeze All (${preset.packages.size})",
+                    enabled = canRunBatch,
+                    onClick = { onRunBatchPreset(preset.id, false, preferAdb) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+                TextButton(
+                    text = "Restore All",
+                    enabled = canRunBatch,
+                    onClick = { onRunBatchPreset(preset.id, true, preferAdb) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
                     text = "Copy ADB Disable",
                     onClick = {
                         clipboard.setText(AnnotatedString(preset.buildAdbDisableScript()))
                         copiedMessage = "Copied ${preset.packages.size} disable commands"
                     },
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
                 TextButton(
                     text = "Copy ADB Restore",
@@ -1669,6 +1845,150 @@ private fun DebloatPresetsDialog(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+}
+
+@Composable
+private fun AdbConnectDialog(
+    show: Boolean,
+    initialEndpoint: String,
+    onDismiss: () -> Unit,
+    onConnect: (endpoint: String, pairEndpoint: String, pairCode: String) -> Unit,
+) {
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    var endpoint by remember(show, initialEndpoint) { mutableStateOf(initialEndpoint) }
+    var pairEndpoint by remember(show) { mutableStateOf("") }
+    var pairCode by remember(show) { mutableStateOf("") }
+    val valid = endpoint.trim().isNotEmpty()
+
+    WindowDialog(
+        show = show,
+        title = "Connect Watch Wireless ADB",
+        summary = "On watch: Settings -> Developer options -> Wireless debugging. Enter the main IP:port (and pairing IP:port + code on first pairing).",
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ToolkitInputField(
+                value = endpoint,
+                onValueChange = { endpoint = it },
+                placeholder = "Debug IP:port (e.g. 192.168.1.50:37123)",
+            )
+            ToolkitInputField(
+                value = pairEndpoint,
+                onValueChange = { pairEndpoint = it },
+                placeholder = "Pairing IP:port (optional)",
+            )
+            ToolkitInputField(
+                value = pairCode,
+                onValueChange = { pairCode = it },
+                placeholder = "6-digit pairing code (optional)",
+            )
+            Text(
+                text = "Requires local adb binary (Magisk/Termux/system) or Wireless Debugging over the same Wi-Fi network.",
+                style = type.caption,
+                color = colors.inkSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = if (pairEndpoint.isNotBlank() && pairCode.isNotBlank()) "Pair & Connect" else "Connect",
+                    enabled = valid,
+                    onClick = { onConnect(endpoint.trim(), pairEndpoint.trim(), pairCode.trim()) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdbShellDialog(
+    show: Boolean,
+    watchRootActive: Boolean,
+    onDismiss: () -> Unit,
+    onRun: (command: String, asRoot: Boolean) -> Unit,
+) {
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    var command by remember(show) { mutableStateOf("") }
+    var asRoot by remember(show, watchRootActive) { mutableStateOf(false) }
+    val valid = command.trim().isNotEmpty()
+
+    WindowDialog(
+        show = show,
+        title = "Run Watch ADB Command",
+        summary = "Execute a shell command directly on the connected Galaxy Watch over Wireless ADB.",
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ToolkitInputField(
+                value = command,
+                onValueChange = { command = it },
+                placeholder = "e.g. pm list packages -d",
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ToolkitCommandChip(
+                    text = "Disabled Pkgs",
+                    onClick = { command = "pm list packages -d" },
+                )
+                ToolkitCommandChip(
+                    text = "Health Pkgs",
+                    onClick = { command = "pm list packages | grep -E 'health|wallet|pay'" },
+                )
+                ToolkitCommandChip(
+                    text = "Build / Props",
+                    onClick = { command = "getprop ro.product.model; getprop ro.build.version.release" },
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(WearBridgeTokens.PillShape)
+                        .background(if (asRoot) colors.primaryContainer else colors.well)
+                        .border(
+                            width = if (asRoot) WearBridgeTokens.SelectedBorder else WearBridgeTokens.HairlineBorder,
+                            color = if (asRoot) colors.primary else colors.controlBorder,
+                            shape = WearBridgeTokens.PillShape,
+                        )
+                        .clickable(role = Role.Checkbox) { asRoot = !asRoot }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = if (asRoot) "Run via su: ON" else if (watchRootActive) "Run via su: OFF" else "Run via su (root): OFF",
+                        style = type.badge.copy(fontWeight = if (asRoot) FontWeight.SemiBold else FontWeight.Normal),
+                        color = if (asRoot) colors.onPrimaryContainer else colors.inkSecondary,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = "Execute",
+                    enabled = valid,
+                    onClick = { onRun(command.trim(), asRoot) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
         }
     }
 }

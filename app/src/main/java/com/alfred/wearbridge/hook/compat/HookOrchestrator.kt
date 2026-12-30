@@ -14,6 +14,7 @@ import com.alfred.wearbridge.core.compat.ScanMode
 import com.alfred.wearbridge.core.compat.UnitEvaluationInput
 import com.alfred.wearbridge.core.compat.WearBridgeHookCatalog
 import com.alfred.wearbridge.core.config.SyncConfig
+import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.hook.camera.WatchCameraControllerHook
 import com.alfred.wearbridge.hook.runtime.HookConfig
 import com.alfred.wearbridge.hook.runtime.HookLog
@@ -67,16 +68,21 @@ internal class HookOrchestrator(
      * (checking `ActivityThread.currentApplication()` first for late-loaded packages like `SPAY_GEAR`).
      */
     fun onPackageReady(target: HookTarget) {
-        val pkgUnits = registry.unitsForPackage(target.packageName)
+        val catalogPkg = if (PackageNames.isSamsungHealthPackage(target.packageName)) {
+            PackageNames.SHEALTH
+        } else {
+            target.packageName
+        }
+        val pkgUnits = registry.unitsForPackage(catalogPkg)
         if (pkgUnits.isEmpty()) return
 
         val eligibleUnits = pkgUnits.filter { unit ->
             (!unit.requireFirstPackage || target.isFirstPackage) &&
-                unit.matchesProcess(target.packageName, target.processName)
+                unit.matchesProcess(catalogPkg, target.processName.replace(target.packageName, catalogPkg))
         }
         if (eligibleUnits.isEmpty()) return
 
-        val loadOutcome = loadOrCacheManifest(target)
+        val loadOutcome = loadOrCacheManifest(target.copy(packageName = catalogPkg))
         if (loadOutcome is ManifestLoadOutcome.Miss) {
             reporter.reportCacheMiss(
                 packageName = target.packageName,

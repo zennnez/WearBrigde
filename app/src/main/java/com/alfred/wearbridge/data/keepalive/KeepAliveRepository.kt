@@ -234,6 +234,18 @@ class KeepAliveRepository(
                 )
             }
 
+            val libreWristPkgs = packages.filter { PackageNames.isLibreWristPackage(it) }
+            if (libreWristPkgs.isNotEmpty()) {
+                val permCmds = libreWristPkgs.map { pkg ->
+                    "appops set $pkg RUN_IN_BACKGROUND allow 2>/dev/null || true; " +
+                        "appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true; " +
+                        "appops set $pkg SYSTEM_ALERT_WINDOW allow 2>/dev/null || true; " +
+                        "appops set $pkg WRITE_SETTINGS allow 2>/dev/null || true; " +
+                        "pm grant $pkg android.permission.POST_NOTIFICATIONS 2>/dev/null || true"
+                }
+                shell.exec(*permCmds.toTypedArray(), timeoutSec = 10L)
+            }
+
             val summary = formatApplySummary(
                 targetCount = packages.size,
                 metrics = metrics,

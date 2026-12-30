@@ -264,12 +264,12 @@ fun SpayUnlockSection(
     val rootOk = state.isRootGranted
     val canRoot = state.canRunRoot
     var showRepairConfirm by remember { mutableStateOf(false) }
-    var showPayAndEsimGuide by remember { mutableStateOf(false) }
 
     val spayCompat = state.hookCompat.packageSummary(PackageNames.SPAY_GEAR)
     val spayAlertPill = spayCompat?.takeIf { it.installed && it.autoDisabledCount > 0 }?.let {
         compatStatePillColors(it)
     }
+    val watchConnected = state.watchPlugin.connected || state.watchAdb.connected
 
     Column(modifier = modifier.fillMaxWidth()) {
         SectionHeader(
@@ -317,10 +317,35 @@ fun SpayUnlockSection(
             )
             CardDivider()
             BridgeActionRow(
-                title = "LTE Standalone eSIM & Google Pay Guide",
-                summary = "Hidden Wearable eSIM test menu, SM-DP+ manual code & Google Wallet setup",
+                title = "Enable Wearable eSIM Test Mode (Root)",
+                summary = if (rootOk) {
+                    "Patches Wearable eSIM beta flags, turns off Wi-Fi, & opens Wearable"
+                } else {
+                    "Root permission required"
+                },
                 summaryMaxLines = 2,
-                onClick = { showPayAndEsimGuide = true },
+                enabled = canRoot,
+                onClick = { onAction(AppUiAction.AutomateEsimSetup(disableWifi = true)) },
+            )
+            CardDivider()
+            BridgeActionRow(
+                title = "Restore Phone Wi-Fi (Root)",
+                summary = if (rootOk) "Re-enables Wi-Fi after eSIM activation" else "Root permission required",
+                summaryMaxLines = 1,
+                enabled = canRoot,
+                onClick = { onAction(AppUiAction.SetPhoneWifiEnabled(true)) },
+            )
+            CardDivider()
+            BridgeActionRow(
+                title = "Setup Google Wallet & NFC on Watch",
+                summary = if (watchConnected) {
+                    "Enables watch NFC & opens Google Wallet / Payment settings"
+                } else {
+                    "Connect WatchLink or Wireless ADB first"
+                },
+                summaryMaxLines = 2,
+                enabled = watchConnected,
+                onClick = { onAction(AppUiAction.SetupWatchGoogleWallet) },
             )
         }
     }
@@ -336,24 +361,4 @@ fun SpayUnlockSection(
         },
         onDismiss = { showRepairConfirm = false },
     )
-
-    if (showPayAndEsimGuide) {
-        ConfirmDialog(
-            title = "LTE eSIM & Watch Payments",
-            summary = "Standalone LTE eSIM (Different Carrier):\n" +
-                "1. In Galaxy Wearable: Menu (≡) → About Galaxy Wearable → tap the 'Galaxy Wearable' title 5x rapidly to open hidden settings.\n" +
-                "2. Enable experimental/beta eSIM activation, restart Wearable, and turn OFF phone Wi-Fi during activation.\n" +
-                "3. Go to Watch Settings → Mobile Plans → ⋮ → Add a mobile plan → Use code → Enter an activation code instead (SM-DP+ URL + code).\n\n" +
-                "Google Pay / Wallet on Watch4+:\n" +
-                "1. Install Google Wallet (com.google.android.apps.walletnfcrel) on the watch from Play Store.\n" +
-                "2. Set a watch PIN/Pattern lock, then set Watch Settings → Connections → NFC → Payment → Google Pay.",
-            confirmText = "Open Wearable",
-            dismissText = "Close",
-            onConfirm = {
-                showPayAndEsimGuide = false
-                onAction(AppUiAction.OpenWearable)
-            },
-            onDismiss = { showPayAndEsimGuide = false },
-        )
-    }
 }

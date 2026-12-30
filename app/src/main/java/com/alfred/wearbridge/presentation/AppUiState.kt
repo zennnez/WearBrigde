@@ -28,6 +28,7 @@ import com.alfred.wearbridge.data.update.UpdateChannel
 import com.alfred.wearbridge.data.update.UpdateDownloadState
 import com.alfred.wearbridge.data.update.UpdateInfo
 import com.alfred.wearbridge.data.update.WatchPluginVersionSource
+import com.alfred.wearbridge.data.watchlink.WatchAdbState
 
 /** Environment readiness snapshot plus active refresh flag. */
 data class EnvironmentState(
@@ -211,6 +212,7 @@ data class AppUiState(
     val keepAlive: KeepAliveState = KeepAliveState(),
     val watchTelemetry: WatchTelemetryState = WatchTelemetryState(),
     val watchPlugin: WatchPluginUiState = WatchPluginUiState(),
+    val watchAdb: WatchAdbState = WatchAdbState(),
     val watchPluginUpdate: WatchPluginUpdateState = WatchPluginUpdateState(),
     val wifiSync: WifiSyncUiState = WifiSyncUiState(),
     val watchApkInstall: WatchApkInstallUiState = WatchApkInstallUiState(),

@@ -26,8 +26,11 @@ import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.core.ipc.BridgeEmitter
 import com.alfred.wearbridge.core.platform.DeviceCapabilities
 import com.alfred.wearbridge.core.telemetry.WatchTelemetryState
+import com.alfred.wearbridge.core.health.PureJson
+import com.alfred.wearbridge.core.watchlink.WatchDebloatCatalog
 import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
 import com.alfred.wearbridge.core.watchlink.WatchPluginUiState
+import com.alfred.wearbridge.data.watchlink.WatchAdbState
 import com.alfred.wearbridge.data.apk.WatchApkStageResult
 import com.alfred.wearbridge.data.compat.AppAdaptationUiState
 import com.alfred.wearbridge.data.compat.CompatDiagnosticEnv
@@ -68,6 +71,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -99,6 +103,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val wifiSyncRepository = container.wifiSyncRepository
     private val watchApkRepository = container.watchApkRepository
     private val watchPluginRepository = container.watchPluginRepository
+    private val watchAdbRepository = container.watchAdbRepository
     private val environmentRepository = container.environmentRepository
     private val healthBridgeRepository = container.healthBridgeRepository
     private val healthSyncScheduler = container.healthSyncScheduler
@@ -142,6 +147,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var watchApkTimeoutJob: Job? = null
     private var watchPluginCheckJob: Job? = null
     private var watchPluginInstallJob: Job? = null
+    private var watchBatchJob: Job? = null
     private var watchPluginDownloadCancelFlag: AtomicBoolean = AtomicBoolean(false)
     private var activeWatchPluginPush: ActiveWatchPluginPush? = null
     private var updateCheckJob: Job? = null
@@ -180,6 +186,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val watchApkInstall: WatchApkInstallUiState,
         val hookCompat: HookCompatUiState,
         val watchPlugin: WatchPluginUiState,
+        val watchAdb: WatchAdbState,
         val watchPluginUpdate: WatchPluginUpdateState,
         val deviceCapabilities: DeviceCapabilities,
         val adaptationState: AppAdaptationUiState?,
@@ -243,26 +250,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val watchPluginCombinedFlow = combine(
         watchPluginRepository.state,
+        watchAdbRepository.state,
         _watchPluginUpdate,
         platformAdaptationFlow,
-    ) { plugin, pluginUpdate, platformTriple ->
-        Triple(plugin, pluginUpdate, platformTriple)
+    ) { plugin, watchAdb, pluginUpdate, platformTriple ->
+        listOf(plugin, watchAdb, pluginUpdate, platformTriple)
     }
 
+    @Suppress("UNCHECKED_CAST")
     private val companionFlow = combine(
         watchTelemetryStore.state,
         wifiSyncFlow,
         watchApkFlow,
         compatRepository.state,
         watchPluginCombinedFlow,
-    ) { watchTelemetry, wifiSync, watchApkInstall, hookCompat, (watchPlugin, watchPluginUpdate, platformTriple) ->
-        val (deviceCapabilities, adaptationState, selectedAppId) = platformTriple
+    ) { watchTelemetry, wifiSync, watchApkInstall, hookCompat, combined ->
+        val watchPlugin = combined[0] as WatchPluginUiState
+        val watchAdb = combined[1] as WatchAdbState
+        val watchPluginUpdate = combined[2] as WatchPluginUpdateState
+        val (deviceCapabilities, adaptationState, selectedAppId) =
+            combined[3] as Triple<DeviceCapabilities, AppAdaptationUiState?, String?>
         CompanionSnapshot(
             watchTelemetry = watchTelemetry,
             wifiSync = wifiSync,
             watchApkInstall = watchApkInstall,
             hookCompat = hookCompat,
             watchPlugin = watchPlugin,
+            watchAdb = watchAdb,
             watchPluginUpdate = watchPluginUpdate,
             deviceCapabilities = deviceCapabilities,
             adaptationState = adaptationState,
@@ -289,6 +303,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             keepAlive = keepAlive,
             watchTelemetry = companion.watchTelemetry,
             watchPlugin = companion.watchPlugin,
+            watchAdb = companion.watchAdb,
             watchPluginUpdate = companion.watchPluginUpdate,
             wifiSync = companion.wifiSync,
             watchApkInstall = companion.watchApkInstall,
@@ -314,6 +329,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             keepAlive = _keepAlive.value,
             watchTelemetry = watchTelemetryStore.state.value,
             watchPlugin = watchPluginRepository.state.value,
+            watchAdb = watchAdbRepository.state.value,
             watchPluginUpdate = _watchPluginUpdate.value,
             wifiSync = wifiSyncRepository.status.value.toUiState(isSyncing = false),
             watchApkInstall = watchApkRepository.status.value.toUiState(
@@ -390,14 +406,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 successMessage = "Initialized; reopen Samsung Pay to apply",
             ) { systemGateway.initGearDatabase() }
 
-            AppUiAction.BackupWatchTransferState -> runRootAction(
-                title = "Backup Watch Pairing (Root)",
-                successMessage = "Saved bluedroid & Wearable data to /sdcard/WearBridge/watch_transfer_backup",
-            ) { systemGateway.backupWatchTransferState() }
+            AppUiAction.BackupWatchTransferState -> runAutomatedWatchTransferBackup()
 
             AppUiAction.RestoreWatchTransferState -> runRootAction(
                 title = "Restore Watch Pairing (Root)",
-                successMessage = "Restored bluedroid & Wearable data; open Galaxy Wearable or reboot if needed",
+                successMessage = "Restored bluedroid, BT, Wearable & GMS Wear state; opening Galaxy Wearable",
+                onSuccess = {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        if (watchAdbRepository.state.value.connected) {
+                            watchAdbRepository.setWatchAirplaneMode(false)
+                        }
+                    }
+                    emitIntent("Galaxy Wearable is not installed") { ctx -> systemGateway.openWearable(ctx) }
+                },
             ) { systemGateway.restoreWatchTransferState() }
 
             AppUiAction.OpenDndSettings -> emitIntent("Unable to open DND access settings") { ctx ->
@@ -656,6 +677,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 forceRedownload = action.forceRedownload,
             )
             AppUiAction.CancelWatchPluginDownload -> cancelWatchPluginDownload()
+
+            is AppUiAction.AutomateEsimSetup -> runRootAction(
+                title = "Enable Hidden eSIM Test Mode (Root)",
+                successMessage = if (action.disableWifi) {
+                    "Enabled eSIM test flags & disabled phone Wi-Fi; opening Galaxy Wearable"
+                } else {
+                    "Enabled eSIM test flags; opening Galaxy Wearable"
+                },
+                onSuccess = {
+                    emitIntent("Galaxy Wearable is not installed") { ctx -> systemGateway.openWearable(ctx) }
+                },
+            ) { systemGateway.automateWearableEsimSetup(disablePhoneWifi = action.disableWifi) }
+
+            is AppUiAction.SetPhoneWifiEnabled -> runRootAction(
+                title = if (action.enabled) "Enable Phone Wi-Fi" else "Disable Phone Wi-Fi",
+                successMessage = if (action.enabled) "Phone Wi-Fi enabled" else "Phone Wi-Fi disabled",
+            ) { systemGateway.setPhoneWifiEnabled(action.enabled) }
+
+            is AppUiAction.RunWatchDebloatPreset -> runWatchDebloatPreset(
+                presetId = action.presetId,
+                restore = action.restore,
+                preferAdb = action.preferAdb,
+            )
+
+            AppUiAction.RefreshWatchAdb -> refreshWatchAdb()
+            is AppUiAction.ConnectWatchAdb -> connectWatchAdb(
+                endpoint = action.endpoint,
+                pairEndpoint = action.pairEndpoint,
+                pairCode = action.pairCode,
+            )
+            AppUiAction.SetupWatchGoogleWallet -> setupWatchGoogleWallet()
+            AppUiAction.SetupWatchDevAndHealthPlatform -> setupWatchDevAndHealthPlatform()
+            is AppUiAction.ToggleStockWatchShm -> toggleStockWatchShm(action.disableForLibreWrist)
+            is AppUiAction.RunWatchAdbCommand -> runWatchAdbCommand(action.command, action.asRoot)
 
             AppUiAction.ClearEventLogs -> {
                 eventLogStore.clear()
@@ -2047,6 +2102,225 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _watchPluginUpdate.update { it.copy(installPhase = WatchPluginInstallPhase.Idle) }
             if (!silent) emitMessage("Watch plugin download cancelled")
         }
+    }
+
+    private fun runAutomatedWatchTransferBackup() {
+        if (_busyTask.value != null) return
+        viewModelScope.launch {
+            _busyTask.value = "Backup Watch Pairing (Root)"
+            var watchAirplaneTriggered = false
+            if (watchPluginRepository.state.value.connected) {
+                val err = watchPluginRepository.sendCommand(
+                    WatchPluginCommand.MODE_CONTROL,
+                    buildJsonArgs("action" to "airplane", "value" to "on"),
+                )
+                if (err == null) {
+                    watchAirplaneTriggered = true
+                    delay(1_200L)
+                }
+            } else if (watchAdbRepository.state.value.connected) {
+                watchAirplaneTriggered = withContext(Dispatchers.IO) {
+                    watchAdbRepository.setWatchAirplaneMode(true)
+                }
+            }
+            val result = withContext(Dispatchers.IO) { systemGateway.backupWatchTransferState() }
+            _busyTask.value = null
+            if (result.ok) {
+                val suffix = if (watchAirplaneTriggered) {
+                    " (watch switched to Airplane Mode automatically)"
+                } else {
+                    " (tip: put watch in Airplane Mode before restoring on new ROM)"
+                }
+                emitMessage("Saved bluedroid, BT, Wearable & GMS Wear state$suffix")
+            } else {
+                _failureDialog.value = TaskFailure(
+                    title = "Backup Watch Pairing (Root)",
+                    output = result.text.ifBlank { "Exit code ${result.code}" },
+                )
+            }
+        }
+    }
+
+    private fun refreshWatchAdb() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { watchAdbRepository.refreshStatus() }
+        }
+    }
+
+    private fun connectWatchAdb(endpoint: String, pairEndpoint: String, pairCode: String) {
+        viewModelScope.launch {
+            val (ok, msg) = withContext(Dispatchers.IO) {
+                watchAdbRepository.pairAndConnect(endpoint, pairEndpoint, pairCode)
+            }
+            emitMessage(msg, isError = !ok)
+        }
+    }
+
+    private fun runWatchDebloatPreset(presetId: String, restore: Boolean, preferAdb: Boolean) {
+        val preset = WatchDebloatCatalog.PRESETS.firstOrNull { it.id == presetId } ?: return
+        val adbConnected = watchAdbRepository.state.value.connected
+        val watchLinkConnected = watchPluginRepository.state.value.connected
+
+        if ((preferAdb || !watchLinkConnected) && adbConnected) {
+            viewModelScope.launch {
+                val (ok, msg) = withContext(Dispatchers.IO) {
+                    watchAdbRepository.runDebloatPreset(preset, restore)
+                }
+                emitMessage(msg, isError = !ok)
+            }
+            return
+        }
+
+        if (!watchLinkConnected) {
+            emitMessage("Connect WatchLink or Wireless ADB first to execute preset on watch", isError = true)
+            return
+        }
+
+        watchBatchJob?.cancel()
+        watchBatchJob = viewModelScope.launch {
+            val actionName = if (restore) "enable" else "disable"
+            var okCount = 0
+            for (pkg in preset.packages) {
+                if (!isActive) break
+                val err = watchPluginRepository.sendCommand(
+                    WatchPluginCommand.PACKAGE_MANAGE,
+                    buildJsonArgs("action" to actionName, "pkg" to pkg.packageName),
+                )
+                if (err != null) {
+                    emitMessage("Batch stopped at ${pkg.label}: $err", isError = true)
+                    return@launch
+                }
+                val finished = watchPluginRepository.state.first { !it.executing }
+                if (finished.lastResult?.ok == true) {
+                    okCount++
+                }
+                delay(150L)
+            }
+            emitMessage("${if (restore) "Restored" else "Froze"} $okCount/${preset.packages.size} packages in ${preset.title}")
+        }
+    }
+
+    private fun setupWatchGoogleWallet() {
+        if (watchAdbRepository.state.value.connected) {
+            viewModelScope.launch {
+                val (ok, msg) = withContext(Dispatchers.IO) { watchAdbRepository.setupGoogleWalletOnWatch() }
+                emitMessage(msg, isError = !ok)
+            }
+            return
+        }
+        if (watchPluginRepository.state.value.connected) {
+            watchBatchJob?.cancel()
+            watchBatchJob = viewModelScope.launch {
+                val err1 = watchPluginRepository.sendCommand(
+                    WatchPluginCommand.PACKAGE_MANAGE,
+                    buildJsonArgs("action" to "enable", "pkg" to PackageNames.GOOGLE_WALLET),
+                )
+                if (err1 != null) {
+                    emitMessage(err1, isError = true)
+                    return@launch
+                }
+                watchPluginRepository.state.first { !it.executing }
+                val err2 = watchPluginRepository.sendCommand(
+                    WatchPluginCommand.DIAGNOSTICS,
+                    buildJsonArgs(
+                        "action" to "grant_perm",
+                        "pkg" to PackageNames.GOOGLE_WALLET,
+                        "perm" to "android.permission.NFC",
+                    ),
+                )
+                if (err2 != null) {
+                    emitMessage(err2, isError = true)
+                } else {
+                    emitMessage("Enabled & granted Google Wallet permissions via WatchLink")
+                }
+            }
+            return
+        }
+        emitMessage("Connect WatchLink or Wireless ADB first", isError = true)
+    }
+
+    private fun setupWatchDevAndHealthPlatform() {
+        if (watchAdbRepository.state.value.connected) {
+            viewModelScope.launch {
+                val (ok, msg) = withContext(Dispatchers.IO) {
+                    watchAdbRepository.setupHealthPlatformAndWatch4Dev()
+                }
+                emitMessage(msg, isError = !ok)
+            }
+            return
+        }
+        if (watchPluginRepository.state.value.connected) {
+            watchBatchJob?.cancel()
+            watchBatchJob = viewModelScope.launch {
+                val cmds = listOf(
+                    WatchPluginCommand.SYSTEM_TWEAKS to buildJsonArgs("action" to "adb", "enabled" to true),
+                    WatchPluginCommand.DIAGNOSTICS to buildJsonArgs(
+                        "action" to "grant_perm",
+                        "pkg" to "com.gw4root.adbkeeper",
+                        "perm" to "android.permission.WRITE_SECURE_SETTINGS",
+                    ),
+                    WatchPluginCommand.SHM_TOOLKIT to buildJsonArgs("action" to "unlock_all"),
+                )
+                for ((cmd, args) in cmds) {
+                    val err = watchPluginRepository.sendCommand(cmd, args)
+                    if (err != null) {
+                        emitMessage(err, isError = true)
+                        return@launch
+                    }
+                    watchPluginRepository.state.first { !it.executing }
+                    delay(150L)
+                }
+                emitMessage("Enabled Wireless ADB, granted ADB Keeper, & unlocked SHM via WatchLink")
+            }
+            return
+        }
+        emitMessage("Connect WatchLink or Wireless ADB first", isError = true)
+    }
+
+    private fun toggleStockWatchShm(disableForLibreWrist: Boolean) {
+        if (watchAdbRepository.state.value.connected) {
+            viewModelScope.launch {
+                val (ok, msg) = withContext(Dispatchers.IO) {
+                    watchAdbRepository.toggleStockWatchShm(disableForLibreWrist)
+                }
+                emitMessage(msg, isError = !ok)
+            }
+            return
+        }
+        if (watchPluginRepository.state.value.connected) {
+            val err = watchPluginRepository.sendCommand(
+                WatchPluginCommand.PACKAGE_MANAGE,
+                buildJsonArgs(
+                    "action" to if (disableForLibreWrist) "disable" else "enable",
+                    "pkg" to PackageNames.SHM,
+                ),
+            )
+            if (err != null) emitMessage(err, isError = true)
+            return
+        }
+        emitMessage("Connect WatchLink or Wireless ADB first", isError = true)
+    }
+
+    private fun runWatchAdbCommand(command: String, asRoot: Boolean) {
+        viewModelScope.launch {
+            val (ok, msg) = withContext(Dispatchers.IO) {
+                watchAdbRepository.runCustomShellCommand(command, asRoot)
+            }
+            emitMessage(msg.lines().lastOrNull().orEmpty().ifBlank { "Done" }, isError = !ok)
+        }
+    }
+
+    private fun buildJsonArgs(vararg pairs: Pair<String, Any>): String = buildString(128) {
+        append('{')
+        pairs.forEachIndexed { idx, (key, value) ->
+            PureJson.appendKey(this, key, first = idx == 0)
+            when (value) {
+                is Boolean -> append(value)
+                is Number -> append(value)
+                else -> PureJson.appendString(this, value.toString())
+            }
+        }
+        append('}')
     }
 
     private fun formatWatchPluginUpdateStatus(

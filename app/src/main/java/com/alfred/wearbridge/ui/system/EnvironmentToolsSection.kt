@@ -171,11 +171,10 @@ fun EnvironmentToolsSection(
                 "1. Watch: Settings → General → Transfer watch to new phone.\n" +
                 "2. Sign in to the SAME Google Account on the new phone & open Galaxy Wearable (keep Wearable Feature Unlock on).\n" +
                 "3. Never tap Reset/Unpair if an error pops up mid-transfer; restart Watch Plugin if watch faces hang.\n\n" +
-                "Option B — Root Bluedroid Backup/Restore (same phone / ROM change / Wear OS 3):\n" +
-                "1. Put watch in Airplane Mode, then tap Backup Watch Pairing (Root).\n" +
-                "2. On the new ROM/phone, sign in to the same Google Account first.\n" +
-                "3. Tap Restore Watch Pairing (Root), turn off Airplane Mode on watch, open Galaxy Wearable, and reboot once if needed.\n" +
-                "4. Note: Cross-ROM GMS node issues may also require restoring GMS data via Swift Backup (see docs/XDA_GUIDES.md).",
+                "Option B — Automated Root Bluedroid + GMS Backup/Restore (same phone / ROM change / Wear OS 3):\n" +
+                "1. Tap Backup Watch Pairing (Root) — WearBridge automatically puts the watch in Airplane Mode if WatchLink or Wireless ADB is connected, then backs up Bluedroid, bt_conf.bak, GMS Wear DBs (node.db), Android/data, and Samsung BT/Accessory packages.\n" +
+                "2. On the new ROM/phone, sign in to the same Google Account first, then tap Restore Watch Pairing (Root).\n" +
+                "3. WearBridge clears GMS conflicts, restores pairing + GMS node keys, brings the watch back online if ADB/WatchLink is ready, and restarts the BT stack.",
             confirmText = "Open Wearable",
             dismissText = "Close",
             onConfirm = {

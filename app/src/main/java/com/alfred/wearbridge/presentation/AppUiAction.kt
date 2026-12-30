@@ -123,6 +123,25 @@ sealed interface AppUiAction {
     data class InstallWatchPluginUpdate(val forceRedownload: Boolean = false) : AppUiAction
     data object CancelWatchPluginDownload : AppUiAction
 
+    // Automated watch ADB, debloat batch, LTE eSIM, Google Wallet & Watch4/LibreWrist actions
+    data class AutomateEsimSetup(val disableWifi: Boolean = true) : AppUiAction
+    data class SetPhoneWifiEnabled(val enabled: Boolean) : AppUiAction
+    data class RunWatchDebloatPreset(
+        val presetId: String,
+        val restore: Boolean = false,
+        val preferAdb: Boolean = false,
+    ) : AppUiAction
+    data object RefreshWatchAdb : AppUiAction
+    data class ConnectWatchAdb(
+        val endpoint: String,
+        val pairEndpoint: String = "",
+        val pairCode: String = "",
+    ) : AppUiAction
+    data object SetupWatchGoogleWallet : AppUiAction
+    data object SetupWatchDevAndHealthPlatform : AppUiAction
+    data class ToggleStockWatchShm(val disableForLibreWrist: Boolean) : AppUiAction
+    data class RunWatchAdbCommand(val command: String, val asRoot: Boolean = false) : AppUiAction
+
     data object ClearEventLogs : AppUiAction
     data object ClearSyncStats : AppUiAction
     data class CopyText(val label: String, val text: String) : AppUiAction

@@ -242,8 +242,13 @@ class SystemGateway(
                 "tar --exclude='cache' -cf $extDir/$pkg.tar -C /sdcard/Android/data/$pkg .; " +
                 "fi"
         }
+        val gmsWearBackupCmd = "mkdir -p $backupRoot/gms_wear && " +
+            "for db in /data/data/${PackageNames.GMS}/databases/node.db* " +
+            "/data/data/${PackageNames.GMS}/databases/wearable* " +
+            "/data/data/${PackageNames.GMS}/databases/*cloud*wear*; do " +
+            "[ -f \"\$db\" ] && cp -f \"\$db\" $backupRoot/gms_wear/; done || true"
         return shell.exec(
-            "mkdir -p $bluedroidDir $appsDir $extDir",
+            "mkdir -p $bluedroidDir $appsDir $extDir $backupRoot/gms_wear",
             "if [ ! -f /data/misc/bluedroid/bt_config.conf ]; then " +
                 "echo 'Missing /data/misc/bluedroid/bt_config.conf'; exit 1; fi",
             "cp -f /data/misc/bluedroid/bt_config.conf $bluedroidDir/bt_config.conf",
@@ -251,13 +256,14 @@ class SystemGateway(
                 "[ -f \"\$f\" ] && cp -f \"\$f\" $bluedroidDir/; done",
             "settings get secure bluetooth_name > $bluedroidDir/bt_name.txt 2>/dev/null || true",
             appBackupCmds.ifEmpty { "true" },
+            gmsWearBackupCmd,
         )
     }
 
     /**
      * Restores `/data/misc/bluedroid` pairing keys (`1002:1002`, `0660`, `restorecon`), Bluetooth
-     * discoverable name, system Bluetooth data, and Galaxy Wearable + watch plugin internal &
-     * external data from `/sdcard/WearBridge/watch_transfer_backup`.
+     * discoverable name, system Bluetooth data, Galaxy Wearable + watch plugin internal & external
+     * data, and backed-up GMS Wear OS databases from `/sdcard/WearBridge/watch_transfer_backup`.
      */
     fun restoreWatchTransferState(): ShellResult {
         val backupRoot = "/sdcard/WearBridge/watch_transfer_backup"
@@ -280,6 +286,12 @@ class SystemGateway(
                 "tar -xf $extDir/$pkg.tar -C /sdcard/Android/data/$pkg 2>/dev/null || true; " +
                 "fi"
         }
+        val gmsWearRestoreCmd = "if [ -d $backupRoot/gms_wear ] && [ -d /data/data/${PackageNames.GMS}/databases ]; then " +
+            "GMS_UG=\$(stat -c '%u:%g' /data/data/${PackageNames.GMS}/databases) && " +
+            "for db in $backupRoot/gms_wear/*; do " +
+            "[ -f \"\$db\" ] && cp -f \"\$db\" /data/data/${PackageNames.GMS}/databases/; done && " +
+            "chown \"\$GMS_UG\" /data/data/${PackageNames.GMS}/databases/* 2>/dev/null || true && " +
+            "restorecon -R /data/data/${PackageNames.GMS}/databases 2>/dev/null || true; fi"
         return shell.exec(
             "if [ ! -f $bluedroidDir/bt_config.conf ]; then " +
                 "echo 'Backup not found at $bluedroidDir/bt_config.conf'; exit 1; fi",
@@ -297,9 +309,48 @@ class SystemGateway(
             "chown 1002:1002 /data/misc/bluedroid/bt_* && chmod 0660 /data/misc/bluedroid/bt_*",
             "restorecon -R /data/misc/bluedroid 2>/dev/null || true",
             restoreAppsCmd,
+            gmsWearRestoreCmd,
             "cmd bluetooth_manager enable >/dev/null 2>&1 || svc bluetooth enable >/dev/null 2>&1 || true",
         )
     }
+
+    /**
+     * Automates XDA 4469785 standalone LTE eSIM preparation:
+     * 1. Force-stops Galaxy Wearable & active watch plugins.
+     * 2. Enables hidden eSIM test/beta preference flags in Wearable/plugin shared_prefs when present
+     *    and writes Wearable developer test preferences with proper UID ownership + restorecon.
+     * 3. Disables phone Wi-Fi (`svc wifi disable`) so Samsung eSIM provisioning does not stall.
+     */
+    fun automateWearableEsimSetup(disablePhoneWifi: Boolean = true): ShellResult {
+        val wearablePkg = PackageNames.WEARABLE
+        val plugins = PackageNames.PLUGIN_PACKAGES.joinToString(" ")
+        val wifiCmd = if (disablePhoneWifi) "svc wifi disable 2>/dev/null || true" else "true"
+        val prefsPatchScript = """
+            am force-stop $wearablePkg 2>/dev/null || true
+            for p in $plugins; do am force-stop "${'$'}p" 2>/dev/null || true; done
+            for pkg in $wearablePkg $plugins; do
+              sp="/data/data/${'$'}pkg/shared_prefs"
+              [ -d "${'$'}sp" ] || continue
+              ug=${'$'}(stat -c '%u:%g' "/data/data/${'$'}pkg")
+              for f in "${'$'}sp"/*.xml; do
+                [ -f "${'$'}f" ] || continue
+                sed -i -E 's/(name="[^"]*(esim|beta_esim|test_mode|mobile_plan_test)[^"]*" value=")false"/\1true"/gI' "${'$'}f" 2>/dev/null || true
+              done
+              if [ "${'$'}pkg" = "$wearablePkg" ]; then
+                dev_pref="${'$'}sp/wearable_dev_prefs.xml"
+                if [ ! -f "${'$'}dev_pref" ]; then
+                  printf '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map>\n    <boolean name="is_esim_test_mode" value="true" />\n    <boolean name="beta_esim_activation" value="true" />\n</map>\n' > "${'$'}dev_pref"
+                fi
+              fi
+              chown -R "${'$'}ug" "${'$'}sp" 2>/dev/null || true
+              restorecon -R "${'$'}sp" 2>/dev/null || true
+            done
+        """.trimIndent()
+        return shell.exec(prefsPatchScript, wifiCmd)
+    }
+
+    fun setPhoneWifiEnabled(enabled: Boolean): ShellResult =
+        shell.exec(if (enabled) "svc wifi enable" else "svc wifi disable")
 
     // ---------------------------------------------------------------- Settings & App Intents
 

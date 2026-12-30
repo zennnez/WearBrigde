@@ -59,6 +59,7 @@ object PackageNames {
     const val CALENDAR = "com.android.calendar"
     const val GMS = "com.google.android.gms"
     const val GOOGLE_FIT = "com.google.android.apps.fitness"
+    const val GOOGLE_WALLET = "com.google.android.apps.walletnfcrel"
     const val HEALTH_CONNECT_CONTROLLER = "com.google.android.healthconnect.controller"
     const val HEALTH_CONNECT_LEGACY = "com.google.android.apps.healthdata"
     const val VOICENOTE = "com.sec.android.app.voicenote"
@@ -133,6 +134,8 @@ object PackageNames {
         COLOROS_SOUND_RECORDER,
         GOOGLE_RECORDER,
         CALENDAR,
+        GOOGLE_FIT,
+        GOOGLE_WALLET,
         HEALTH_CONNECT_CONTROLLER,
         HEALTH_CONNECT_LEGACY,
         MILINK_SERVICE,

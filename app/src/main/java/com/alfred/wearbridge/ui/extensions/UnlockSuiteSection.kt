@@ -264,6 +264,7 @@ fun SpayUnlockSection(
     val rootOk = state.isRootGranted
     val canRoot = state.canRunRoot
     var showRepairConfirm by remember { mutableStateOf(false) }
+    var showPayAndEsimGuide by remember { mutableStateOf(false) }
 
     val spayCompat = state.hookCompat.packageSummary(PackageNames.SPAY_GEAR)
     val spayAlertPill = spayCompat?.takeIf { it.installed && it.autoDisabledCount > 0 }?.let {
@@ -272,7 +273,7 @@ fun SpayUnlockSection(
 
     Column(modifier = modifier.fillMaxWidth()) {
         SectionHeader(
-            title = "Samsung Pay",
+            title = "Samsung Pay & Watch Wallet",
             badgeText = spayAlertPill?.label,
             badgeContentColor = spayAlertPill?.fg ?: colors.onDangerContainer,
             badgeContainerColor = spayAlertPill?.bg ?: colors.dangerContainer,
@@ -314,6 +315,13 @@ fun SpayUnlockSection(
                 enabled = canRoot,
                 onClick = { showRepairConfirm = true },
             )
+            CardDivider()
+            BridgeActionRow(
+                title = "LTE Standalone eSIM & Google Pay Guide",
+                summary = "Hidden Wearable eSIM test menu, SM-DP+ manual code & Google Wallet setup",
+                summaryMaxLines = 2,
+                onClick = { showPayAndEsimGuide = true },
+            )
         }
     }
 
@@ -328,4 +336,24 @@ fun SpayUnlockSection(
         },
         onDismiss = { showRepairConfirm = false },
     )
+
+    if (showPayAndEsimGuide) {
+        ConfirmDialog(
+            title = "LTE eSIM & Watch Payments",
+            summary = "Standalone LTE eSIM (Different Carrier):\n" +
+                "1. In Galaxy Wearable: Menu (≡) → About Galaxy Wearable → tap the 'Galaxy Wearable' title 5x rapidly to open hidden settings.\n" +
+                "2. Enable experimental/beta eSIM activation, restart Wearable, and turn OFF phone Wi-Fi during activation.\n" +
+                "3. Go to Watch Settings → Mobile Plans → ⋮ → Add a mobile plan → Use code → Enter an activation code instead (SM-DP+ URL + code).\n\n" +
+                "Google Pay / Wallet on Watch4+:\n" +
+                "1. Install Google Wallet (com.google.android.apps.walletnfcrel) on the watch from Play Store.\n" +
+                "2. Set a watch PIN/Pattern lock, then set Watch Settings → Connections → NFC → Payment → Google Pay.",
+            confirmText = "Open Wearable",
+            dismissText = "Close",
+            onConfirm = {
+                showPayAndEsimGuide = false
+                onAction(AppUiAction.OpenWearable)
+            },
+            onDismiss = { showPayAndEsimGuide = false },
+        )
+    }
 }

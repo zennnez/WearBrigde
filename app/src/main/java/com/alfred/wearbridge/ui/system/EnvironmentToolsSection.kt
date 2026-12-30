@@ -104,13 +104,13 @@ fun EnvironmentToolsSection(
                 CardDivider()
                 BridgeActionRow(
                     title = "Transfer Watch to New Phone",
-                    summary = "Non-reset Wear OS 4+ migration guide",
+                    summary = "Wear OS 4+ migration & Root Bluedroid steps",
                     onClick = { showTransferGuide = true },
                 )
                 CardDivider()
                 BridgeActionRow(
                     title = "Backup Watch Pairing (Root)",
-                    summary = rootHint ?: "Saves bluedroid keys + Wearable/plugin data to /sdcard/WearBridge",
+                    summary = rootHint ?: "Saves bluedroid + BT + Wearable/plugin data",
                     summaryMaxLines = 2,
                     enabled = canRoot,
                     onClick = { onAction(AppUiAction.BackupWatchTransferState) },
@@ -118,7 +118,7 @@ fun EnvironmentToolsSection(
                 CardDivider()
                 BridgeActionRow(
                     title = "Restore Watch Pairing (Root)",
-                    summary = rootHint ?: "Restores bluedroid keys + Wearable/plugin data without watch reset",
+                    summary = rootHint ?: "Restores bluedroid + BT + Wearable/plugin data",
                     summaryMaxLines = 2,
                     enabled = canRoot,
                     onClick = { onAction(AppUiAction.RestoreWatchTransferState) },
@@ -166,12 +166,16 @@ fun EnvironmentToolsSection(
 
     if (showTransferGuide) {
         ConfirmDialog(
-            title = "Transfer Watch to New Phone",
-            message = "1. On the watch (Wear OS 4+ / One UI 5+): Settings → General → Transfer watch to new phone.\n" +
-                "2. Sign in with the SAME Google Account on the new non-Samsung phone and open Galaxy Wearable.\n" +
-                "3. Keep Wearable Device Unlock enabled so OOBE restore & local backup stay on AOSP-safe paths.\n" +
-                "4. Do NOT tap Reset/Unpair if an error dialog appears mid-transfer; if watch faces/tiles hang afterward, run Restart Watch Plugin.\n" +
-                "5. Note: Returning to the same phone or transferring without watch-side trigger requires Root backup of /data/misc/bluedroid + GMS + Wearable/plugin data.",
+            title = "Transfer Watch Without Reset",
+            message = "Option A — Built-in Wear OS 4+ Transfer:\n" +
+                "1. Watch: Settings → General → Transfer watch to new phone.\n" +
+                "2. Sign in to the SAME Google Account on the new phone & open Galaxy Wearable (keep Wearable Feature Unlock on).\n" +
+                "3. Never tap Reset/Unpair if an error pops up mid-transfer; restart Watch Plugin if watch faces hang.\n\n" +
+                "Option B — Root Bluedroid Backup/Restore (same phone / ROM change / Wear OS 3):\n" +
+                "1. Put watch in Airplane Mode, then tap Backup Watch Pairing (Root).\n" +
+                "2. On the new ROM/phone, sign in to the same Google Account first.\n" +
+                "3. Tap Restore Watch Pairing (Root), turn off Airplane Mode on watch, open Galaxy Wearable, and reboot once if needed.\n" +
+                "4. Note: Cross-ROM GMS node issues may also require restoring GMS data via Swift Backup (see docs/XDA_GUIDES.md).",
             confirmText = "Open Wearable",
             dismissText = "Close",
             onConfirm = {

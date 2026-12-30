@@ -402,7 +402,7 @@
           },
           {
             "maxBound": { "versionName": "1.5.4", "inclusive": false },
-            "note": "Versions below 1.5.4 only support Sleep Apnea 1.0; upgrading to 1.5.4+ is recommended"
+            "note": "Versions below 1.5.4 only support Sleep Apnea 1.0 (Dante63 SHM MOD 1.4.1.006 for One UI 6 or less reached End of Support on Apr 9, 2025; upgrading to 1.5.4+ with WearBridge ShmRegionHook or LibreWrist is recommended)"
           }
         ]
       }

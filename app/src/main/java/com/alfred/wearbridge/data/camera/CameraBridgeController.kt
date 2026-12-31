@@ -532,6 +532,11 @@ class CameraBridgeController internal constructor(
             frontLens: Boolean,
             secureLockscreen: Boolean = false,
         ): Boolean {
+            // Android 14+ blocks background Context.startActivity() silently (BAL_BLOCK, result 102)
+            // when WearBridge has no visible window, so fall through to Root `am start` unless foreground.
+            if (!isAppInForeground(context)) {
+                return false
+            }
             for (intent in adapter.buildLaunchIntents(mode, frontLens, secureLockscreen)) {
                 val started = try {
                     context.startActivity(intent)
@@ -542,6 +547,17 @@ class CameraBridgeController internal constructor(
                 if (started) return true
             }
             return false
+        }
+
+        private fun isAppInForeground(context: Context): Boolean = try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            val myPid = android.os.Process.myPid()
+            am?.runningAppProcesses?.any {
+                it.pid == myPid &&
+                    it.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            } == true
+        } catch (_: Throwable) {
+            false
         }
 
         private fun isDeviceInteractive(context: Context): Boolean = try {

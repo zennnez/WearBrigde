@@ -1466,9 +1466,47 @@ object CameraPreviewStreamerMain {
             logW("BluetoothAdapter.createAdapter reflection fallback: ${t.javaClass.simpleName}: ${t.message}")
             null
         } ?: try {
+            BluetoothAdapter::class.java.declaredMethods
+                .firstOrNull { it.name == "createAdapter" && it.parameterTypes.size == 1 && it.parameterTypes[0] == AttributionSource::class.java }
+                ?.apply { isAccessible = true }
+                ?.invoke(null, shellAttribution) as? BluetoothAdapter
+        } catch (_: Throwable) {
+            null
+        } ?: try {
             (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
         } catch (t: Throwable) {
             logW("BluetoothManager.adapter failed: ${t.javaClass.simpleName}: ${t.message}")
+            null
+        } ?: try {
+            val ctor = BluetoothManager::class.java.getDeclaredConstructor(Context::class.java)
+            ctor.isAccessible = true
+            (ctor.newInstance(context) as? BluetoothManager)?.adapter
+        } catch (t: Throwable) {
+            logW("BluetoothManager(context) failed: ${t.javaClass.simpleName}: ${t.message}")
+            null
+        } ?: try {
+            val sm = Class.forName("android.os.ServiceManager")
+            val binder = sm.getMethod("getService", String::class.java).invoke(null, "bluetooth_manager") as? android.os.IBinder
+            if (binder != null) {
+                val stub = Class.forName("android.bluetooth.IBluetoothManager\$Stub")
+                val mgr = stub.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
+                val ifaceCls = Class.forName("android.bluetooth.IBluetoothManager")
+                val ctor = BluetoothAdapter::class.java.declaredConstructors.firstOrNull { c ->
+                    val p = c.parameterTypes
+                    (p.size == 2 && p[0] == ifaceCls && p[1] == AttributionSource::class.java) ||
+                        (p.size == 1 && p[0] == ifaceCls)
+                }
+                if (ctor != null) {
+                    ctor.isAccessible = true
+                    if (ctor.parameterTypes.size == 2) {
+                        ctor.newInstance(mgr, shellAttribution) as? BluetoothAdapter
+                    } else {
+                        ctor.newInstance(mgr) as? BluetoothAdapter
+                    }
+                } else null
+            } else null
+        } catch (t: Throwable) {
+            logW("IBluetoothManager->BluetoothAdapter fallback failed: ${t.javaClass.simpleName}: ${t.message}")
             null
         } ?: BluetoothAdapter.getDefaultAdapter()
 

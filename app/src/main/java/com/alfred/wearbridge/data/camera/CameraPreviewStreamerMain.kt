@@ -1456,6 +1456,12 @@ object CameraPreviewStreamerMain {
         context: Context,
         shellAttribution: AttributionSource,
     ): BluetoothAdapter? {
+        runCatching {
+            val bfm = Class.forName("android.bluetooth.BluetoothFrameworkInitializer")
+            val bsm = Class.forName("android.os.BluetoothServiceManager")
+            val mgr = bsm.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+            bfm.getMethod("setBluetoothServiceManager", bsm).invoke(null, mgr)
+        }
         val adapter = try {
             val createAdapterCtx = BluetoothAdapter::class.java.getMethod(
                 "createAdapter",

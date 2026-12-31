@@ -2,6 +2,7 @@ package com.alfred.wearbridge.data.watchlink
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import com.alfred.wearbridge.core.contract.PackageNames
@@ -626,6 +627,40 @@ class WatchAdbRepository(
         val summary = if (res.ok) "Installed Magisk APK (& ADB Keeper if present) on $serial" else "Magisk APK install failed"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
+    }
+
+    /** Push a user-selected Magisk module `.zip` to the watch and install it via `magisk --install-module`. */
+    fun installWatchMagiskModule(uri: Uri): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val ctx = appContext ?: return false to "Application context unavailable"
+        _state.update { it.copy(busy = true, statusText = "Staging Magisk module .zip for $serial…") }
+        val tempZip = File(ctx.cacheDir, "watch_magisk_module.zip")
+        return try {
+            val copied = ctx.contentResolver.openInputStream(uri)?.use { input ->
+                tempZip.outputStream().use { output -> input.copyTo(output) }
+            } ?: 0L
+            if (copied <= 0L || !tempZip.isFile) {
+                val msg = "Selected Magisk module .zip could not be read"
+                _state.update { it.copy(busy = false, statusText = msg) }
+                return false to msg
+            }
+            _state.update { it.copy(statusText = "Installing Magisk module on $serial…") }
+            val remoteZip = "/data/local/tmp/watch_magisk_module.zip"
+            val cmds = buildString {
+                append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote(tempZip.absolutePath)} $remoteZip && ")
+                append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"magisk --install-module $remoteZip\"; RC=\$?; rm -f $remoteZip; exit \$RC'")
+            }
+            val res = shell.exec(cmds, timeoutSec = 90L)
+            val summary = if (res.ok) "Installed Magisk module on $serial (reboot watch to activate)" else "Magisk module install failed"
+            _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+            res.ok to (res.text.ifBlank { summary })
+        } catch (e: Exception) {
+            val msg = "Magisk module install failed: ${e.message ?: "unknown error"}"
+            _state.update { it.copy(busy = false, statusText = msg) }
+            false to msg
+        } finally {
+            tempZip.delete()
+        }
     }
 
     private fun extractMagiskArmeabiTools(rootDir: File) {

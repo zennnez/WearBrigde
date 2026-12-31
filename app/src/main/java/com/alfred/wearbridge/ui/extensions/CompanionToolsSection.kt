@@ -1,5 +1,7 @@
 package com.alfred.wearbridge.ui.extensions
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,6 +88,13 @@ fun CompanionToolsSection(
     var showAdbShellDialog by remember { mutableStateOf(false) }
     var showDebloatPresetsDialog by remember { mutableStateOf(false) }
     var showCustomLauncherDialog by remember { mutableStateOf(false) }
+    val magiskModulePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onAction(AppUiAction.InstallWatchMagiskModule(uri))
+        }
+    }
 
     val archiveTitle = when {
         state.isXiaomiRom && !hasCustomDir -> "Auto-Import to Mi Sound Recorder"
@@ -274,6 +283,18 @@ fun CompanionToolsSection(
                     summaryMaxLines = 2,
                     enabled = adbReady,
                     onClick = { onAction(AppUiAction.InstallWatchMagiskApk) },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Install Magisk Module (.zip, ADB)",
+                    summary = adbHint ?: "Pushes selected .zip & runs su -c magisk --install-module headlessly",
+                    summaryMaxLines = 2,
+                    enabled = adbReady,
+                    onClick = {
+                        magiskModulePicker.launch(
+                            arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
+                        )
+                    },
                 )
                 CardDivider()
                 BridgeActionRow(

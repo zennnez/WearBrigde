@@ -704,6 +704,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AppUiAction.PatchWatchBootOnWatch -> runWatchAdbTask { watchAdbRepository.patchWatchBootOnWatch() }
             AppUiAction.RunWatchDirtyFragExploit -> runWatchAdbTask { watchAdbRepository.runDirtyFragExploit() }
             AppUiAction.InstallWatchMagiskApk -> runWatchAdbTask { watchAdbRepository.installWatchMagiskApk() }
+            is AppUiAction.InstallWatchMagiskModule -> runWatchAdbTask {
+                watchAdbRepository.installWatchMagiskModule(action.uri)
+            }
             AppUiAction.InspectWatchHomeLauncher -> runWatchAdbTask { watchAdbRepository.inspectWatchHomeAndMemory() }
             is AppUiAction.SetWatchHomeLauncher -> runWatchAdbTask {
                 watchAdbRepository.setWatchHomeLauncher(action.componentOrPackage)

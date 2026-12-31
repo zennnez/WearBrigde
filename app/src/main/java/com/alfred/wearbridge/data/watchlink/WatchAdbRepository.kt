@@ -40,6 +40,14 @@ data class WatchMagiskSuPolicy(
     val policy: Int = 2,
 )
 
+/** Live payment & HCE wallet snapshot queried from the connected watch. */
+data class WatchPaymentSnapshot(
+    val defaultComponent: String = "",
+    val walletHolders: String = "",
+    val nfcOn: Boolean = false,
+    val hceServices: List<String> = emptyList(),
+)
+
 /** Live status of the phone-to-watch Wireless ADB automation channel. */
 data class WatchAdbState(
     val adbAvailable: Boolean = false,
@@ -832,6 +840,219 @@ class WatchAdbRepository(
         return setWatchMagiskSuPolicy(uid, if (grant) 2 else 1)
     }
 
+    /**
+     * Pushes the bundled `wearbridge-watchhook.apk` LSPosed module from `:app` assets to the watch,
+     * grants Magisk `su` permission, writes [configJson] to `/data/system/wearbridge_watchhook.json`,
+     * registers it in LSPosed's `modules_config.db` when present, and preps Watch Camera Controller.
+     */
+    fun pushAndEnableWatchHookModule(configJson: String): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val ctx = appContext ?: return false to "Application context unavailable"
+        _state.update { it.copy(busy = true, statusText = "Extracting bundled WatchHook LSPosed module…") }
+        val tempApk = File(ctx.cacheDir, "wearbridge-watchhook.apk")
+        return try {
+            val bytes = ctx.assets.open("watchhook/wearbridge-watchhook.apk").use { input ->
+                tempApk.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (bytes <= 0L || !tempApk.isFile) {
+                val msg = "Bundled WatchHook APK missing from assets"
+                _state.update { it.copy(busy = false, statusText = msg) }
+                return false to msg
+            }
+
+            _state.update { it.copy(statusText = "Installing WatchHook module on $serial…") }
+            val installRes = shell.exec(
+                "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote(tempApk.absolutePath)}",
+                timeoutSec = 60L,
+            )
+            if (!installRes.ok) {
+                val msg = "WatchHook APK install failed: ${installRes.text}"
+                _state.update { it.copy(busy = false, statusText = msg, lastOutput = installRes.text) }
+                return false to msg
+            }
+
+            grantWatchMagiskSuByPackage(WATCHHOOK_PKG, grant = true)
+
+            val safeJson = shellQuote(configJson)
+            val setupCmd = buildString {
+                append("su -c '")
+                append("printf \"%s\" $safeJson > /data/system/wearbridge_watchhook.json && chmod 0644 /data/system/wearbridge_watchhook.json; ")
+                append("cp -f /data/system/wearbridge_watchhook.json /data/local/tmp/wearbridge_watchhook.json && chmod 0644 /data/local/tmp/wearbridge_watchhook.json; ")
+                append("dumpsys deviceidle whitelist +$WATCHHOOK_PKG 2>/dev/null || true; ")
+                append("dumpsys deviceidle whitelist +com.samsung.android.watch.cameracontroller 2>/dev/null || true; ")
+                append("pm grant com.samsung.android.watch.cameracontroller android.permission.BLUETOOTH_CONNECT 2>/dev/null || true; ")
+                append("pm grant com.samsung.android.watch.cameracontroller android.permission.BLUETOOTH_SCAN 2>/dev/null || true; ")
+                append("pm grant com.samsung.android.watch.cameracontroller android.permission.POST_NOTIFICATIONS 2>/dev/null || true; ")
+                append("LSPD=0; [ -d /data/adb/lspd ] && LSPD=1; echo LSPD_PRESENT=\$LSPD; ")
+                append("if [ \"\$LSPD\" = \"1\" ] && [ -f /data/adb/lspd/config/modules_config.db ] && command -v sqlite3 >/dev/null 2>&1; then ")
+                append("MID=\$(sqlite3 /data/adb/lspd/config/modules_config.db \"SELECT mid FROM modules WHERE module_pkg_name='$WATCHHOOK_PKG' LIMIT 1;\"); ")
+                append("if [ -n \"\$MID\" ]; then ")
+                append("sqlite3 /data/adb/lspd/config/modules_config.db \"UPDATE modules SET enabled=1 WHERE mid=\$MID;\"; ")
+                append("for s in $WATCHHOOK_PKG com.samsung.android.watch.cameracontroller com.samsung.android.wearable.sysui com.samsung.android.shealthmonitor com.samsung.android.wear.shealth com.samsung.android.samsungpay.gear com.samsung.android.cidmanager; do ")
+                append("sqlite3 /data/adb/lspd/config/modules_config.db \"INSERT OR IGNORE INTO scope(mid,app_pkg_name,user_id) VALUES(\$MID,'\$s',0);\"; ")
+                append("done; echo LSPD_DB_ENABLED=1; fi; fi")
+                append("'")
+            }
+            val setupRes = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(setupCmd)}", timeoutSec = 25L)
+            val lspdPresent = setupRes.text.contains("LSPD_PRESENT=1")
+            val lspdEnabled = setupRes.text.contains("LSPD_DB_ENABLED=1")
+            val summary = when {
+                lspdEnabled -> "WatchHook installed, su granted, & enabled in LSPosed (reboot watch to activate hooks)"
+                lspdPresent -> "WatchHook installed & su granted — enable it in watch LSPosed Manager & reboot"
+                else -> "WatchHook installed & su granted — install Zygisk-LSPosed in Magisk Manager for hooks"
+            }
+            _state.update { it.copy(busy = false, statusText = summary, lastOutput = "${installRes.text}\n${setupRes.text}") }
+            true to summary
+        } catch (t: Throwable) {
+            val msg = "Push WatchHook failed: ${t.message ?: t.javaClass.simpleName}"
+            _state.update { it.copy(busy = false, statusText = msg) }
+            false to msg
+        } finally {
+            tempApk.delete()
+        }
+    }
+
+    /** Writes [configJson] directly to `/data/system/wearbridge_watchhook.json` on rooted watch over ADB. */
+    fun syncWatchHookConfigViaAdb(configJson: String, restartTargets: Boolean = false): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Syncing WatchHook config to $serial…") }
+        val restartCmd = if (restartTargets) {
+            "am force-stop com.samsung.android.watch.cameracontroller 2>/dev/null || true; " +
+                "am force-stop com.samsung.android.shealthmonitor 2>/dev/null || true; " +
+                "am force-stop com.samsung.android.wear.shealth 2>/dev/null || true; "
+        } else {
+            ""
+        }
+        val watchCmd = "su -c 'printf \"%s\" ${shellQuote(configJson)} > /data/system/wearbridge_watchhook.json && " +
+            "chmod 0644 /data/system/wearbridge_watchhook.json && " +
+            "cp -f /data/system/wearbridge_watchhook.json /data/local/tmp/wearbridge_watchhook.json && " +
+            "chmod 0644 /data/local/tmp/wearbridge_watchhook.json; ${restartCmd}echo SYNC_OK=1'"
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 20L)
+        val ok = res.ok && res.text.contains("SYNC_OK=1")
+        val summary = if (ok) "WatchHook config synced to watch" else "Config sync failed (grant watch root)"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        return ok to summary
+    }
+
+    /** Queries current NFC Tap & Pay default component, WALLET role holder, and installed HCE services. */
+    fun queryWatchPaymentApps(): Triple<Boolean, WatchPaymentSnapshot?, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return Triple(false, null, "Watch ADB not connected")
+        _state.update { it.copy(busy = true, statusText = "Querying watch NFC & payment apps…") }
+        val watchCmd = buildString {
+            append("echo DEF_PAY=\$(settings get secure nfc_payment_default_component 2>/dev/null); ")
+            append("echo WALLET_ROLE=\$(cmd role get-role-holders android.app.role.WALLET 2>/dev/null | tr '\n' ' '); ")
+            append("echo NFC=\$(settings get global nfc_on 2>/dev/null); ")
+            append("pm query-services --brief -a android.nfc.cardemulation.action.HOST_APDU_SERVICE 2>/dev/null | grep '/' || true")
+        }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 15L)
+        if (!res.ok) {
+            _state.update { it.copy(busy = false, statusText = "Failed querying watch payment apps", lastOutput = res.text) }
+            return Triple(false, null, "Failed querying watch payment apps")
+        }
+        val lines = res.text.lines()
+        val defPay = lines.firstOrNull { it.startsWith("DEF_PAY=") }?.substringAfter('=')?.trim().orEmpty()
+        val walletRole = lines.firstOrNull { it.startsWith("WALLET_ROLE=") }?.substringAfter('=')?.trim().orEmpty()
+        val nfcOn = lines.firstOrNull { it.startsWith("NFC=") }?.substringAfter('=')?.trim() == "1"
+        val hce = lines.map { it.trim() }.filter { it.contains('/') && !it.startsWith("DEF_PAY=") }.distinct()
+        val snap = WatchPaymentSnapshot(
+            defaultComponent = defPay,
+            walletHolders = walletRole,
+            nfcOn = nfcOn,
+            hceServices = hce,
+        )
+        val summary = "Pay default: ${defPay.substringBefore('/').ifBlank { "none" }} (${hce.size} HCE services)"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        return Triple(true, snap, summary)
+    }
+
+    /** Switches default Tap & Pay service + WALLET role on watch and syncs Pay button remap config. */
+    fun setWatchPaymentApp(
+        packageName: String,
+        component: String,
+        updatedConfigJson: String,
+    ): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val cleanPkg = packageName.trim()
+        if (!cleanPkg.matches(Regex("^[a-zA-Z0-9._]+$"))) return false to "Invalid package name"
+        val cleanComp = component.trim()
+        if (cleanComp.isNotBlank() && !SAFE_COMPONENT_REGEX.matches(cleanComp)) {
+            return false to "Invalid payment service component"
+        }
+        _state.update { it.copy(busy = true, statusText = "Setting watch Tap & Pay to $cleanPkg…") }
+        val cmd = buildString {
+            append("svc nfc enable 2>/dev/null || true; ")
+            append("settings put global nfc_on 1 2>/dev/null || true; ")
+            if (cleanComp.isNotBlank()) {
+                append("settings put secure nfc_payment_default_component ${shellQuote(cleanComp)}; ")
+            }
+            append("cmd role add-role-holder android.app.role.WALLET ${shellQuote(cleanPkg)} 2>/dev/null || true; ")
+            append("pm grant ${shellQuote(cleanPkg)} android.permission.NFC 2>/dev/null || true; ")
+            append("su -c 'printf \"%s\" ${shellQuote(updatedConfigJson)} > /data/system/wearbridge_watchhook.json && chmod 0644 /data/system/wearbridge_watchhook.json' 2>/dev/null || true; ")
+            append("echo DEF_PAY=\$(settings get secure nfc_payment_default_component 2>/dev/null); ")
+            append("echo WALLET_ROLE=\$(cmd role get-role-holders android.app.role.WALLET 2>/dev/null)")
+        }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 20L)
+        val summary = if (res.ok) "Watch Tap & Pay switched to $cleanPkg" else "Failed setting watch payment app"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        return res.ok to summary
+    }
+
+    /** Grants Bluetooth/notification permissions and Doze whitelist to watch Camera Controller + WatchHook. */
+    fun prepWatchCameraController(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Prepping rooted watch Camera Controller…") }
+        val cmd = "su -c '" +
+            "pm enable com.samsung.android.watch.cameracontroller 2>/dev/null || true; " +
+            "pm grant com.samsung.android.watch.cameracontroller android.permission.BLUETOOTH_CONNECT 2>/dev/null || true; " +
+            "pm grant com.samsung.android.watch.cameracontroller android.permission.BLUETOOTH_SCAN 2>/dev/null || true; " +
+            "pm grant com.samsung.android.watch.cameracontroller android.permission.POST_NOTIFICATIONS 2>/dev/null || true; " +
+            "dumpsys deviceidle whitelist +com.samsung.android.watch.cameracontroller 2>/dev/null || true; " +
+            "dumpsys deviceidle whitelist +$WATCHHOOK_PKG 2>/dev/null || true; " +
+            "am set-standby-bucket com.samsung.android.watch.cameracontroller active 2>/dev/null || true; " +
+            "echo CAM_PREP=1'"
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 20L)
+        val ok = res.ok && res.text.contains("CAM_PREP=1")
+        val summary = if (ok) "Watch Camera Controller prepped (perms + Doze whitelist)" else "Watch Camera prep failed"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        return ok to summary
+    }
+
+    /** Freezes or restores watch FOTA / OTA update packages via root. */
+    fun toggleWatchOtaBlocker(block: Boolean): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "${if (block) "Blocking" else "Restoring"} watch OTA packages…") }
+        val op = if (block) "pm disable-user --user 0" else "pm enable"
+        val cmd = "su -c 'for p in com.wssyncmldm com.sec.android.soagent com.samsung.android.wearable.setupwizard.fota; do $op \"\$p\" 2>&1 || true; done'"
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 20L)
+        val summary = if (res.ok) {
+            if (block) "Watch OTA updates blocked" else "Watch OTA updates restored"
+        } else {
+            "Watch OTA toggle failed"
+        }
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        return res.ok to summary
+    }
+
+    /** Backs up rooted watch `boot` (and `vbmeta` if present), props, packages, and Magisk modules to phone storage. */
+    fun backupRootedWatchPartitions(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Backing up rooted watch boot image & state…") }
+        val backupDir = "$WATCH_ROOT_DIR/backups/${System.currentTimeMillis()}"
+        val cmd = buildString {
+            append("mkdir -p ${shellQuote(backupDir)} && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'getprop' > ${shellQuote("$backupDir/getprop.txt")} && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'pm list packages -f --user 0' > ${shellQuote("$backupDir/packages.txt")} && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"ls -la /data/adb/modules && dd if=/dev/block/by-name/boot of=/data/local/tmp/backup-boot.img 2>&1 && chmod 0644 /data/local/tmp/backup-boot.img\"' && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} pull /data/local/tmp/backup-boot.img ${shellQuote("$backupDir/boot.img")} && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'rm -f /data/local/tmp/backup-boot.img' && ")
+            append("ls -lh ${shellQuote(backupDir)}")
+        }
+        val res = shell.exec(cmd, timeoutSec = 90L)
+        val summary = if (res.ok) "Backed up watch boot.img & state to $backupDir" else "Watch backup failed (requires watch root)"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        return res.ok to summary
+    }
+
     private fun extractMagiskArmeabiTools(rootDir: File) {
         try {
             if (!rootDir.exists()) rootDir.mkdirs()
@@ -1099,6 +1320,7 @@ class WatchAdbRepository(
         private const val KEY_PAIR_ENDPOINT = "last_pair_endpoint"
         private const val KEY_PAIR_CODE = "last_pair_code"
         private const val WATCH_ROOT_DIR = "/sdcard/WearBridge/watch_root"
+        private const val WATCHHOOK_PKG = "cn.com.nameidi.wearbridge.watchhook"
         private val SAFE_ENDPOINT_REGEX = Regex("^[a-zA-Z0-9._-]+:[0-9]{1,5}$")
         private val SAFE_CODE_REGEX = Regex("^[0-9]{4,8}$")
         private val SAFE_COMPONENT_REGEX = Regex("^[a-zA-Z0-9._]+(?:/[a-zA-Z0-9._$]+)?$")

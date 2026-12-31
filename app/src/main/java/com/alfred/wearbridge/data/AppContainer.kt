@@ -49,6 +49,7 @@ import com.alfred.wearbridge.data.update.UpdateInstaller
 import com.alfred.wearbridge.data.update.UpdateRepository
 import com.alfred.wearbridge.data.update.WatchPluginUpdateRepository
 import com.alfred.wearbridge.data.watchlink.WatchAdbRepository
+import com.alfred.wearbridge.data.watchlink.WatchHookBridgeRepository
 import com.alfred.wearbridge.data.watchlink.WatchPluginRepository
 import com.alfred.wearbridge.data.wifi.WifiSyncRepository
 import io.github.libxposed.service.XposedService
@@ -214,6 +215,9 @@ class AppContainer(
     val watchAdbRepository: WatchAdbRepository = WatchAdbRepository(
         context = appContext,
         shell = shell,
+    )
+    val watchHookBridgeRepository: WatchHookBridgeRepository = WatchHookBridgeRepository(
+        context = appContext,
     )
     val updateRepository: UpdateRepository = UpdateRepository(configRepository)
     val updateDownloader: UpdateDownloader = UpdateDownloader(appContext)

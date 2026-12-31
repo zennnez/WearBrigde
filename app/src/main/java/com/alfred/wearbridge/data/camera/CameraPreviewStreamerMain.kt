@@ -365,6 +365,9 @@ object CameraPreviewStreamerMain {
                             size = 1f
                         },
                     )
+                    val setDisplayIdMethod = runCatching {
+                        android.view.MotionEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+                    }.getOrNull()
                     fun send(action: Int, count: Int, eventTime: Long, span: Float) {
                         val ev = android.view.MotionEvent.obtain(
                             downTime,
@@ -383,7 +386,8 @@ object CameraPreviewStreamerMain {
                             0,
                         )
                         try {
-                            injectMethod.invoke(im, ev, 2)
+                            setDisplayIdMethod?.invoke(ev, Display.DEFAULT_DISPLAY)
+                            injectMethod.invoke(im, ev, 0)
                         } finally {
                             ev.recycle()
                         }

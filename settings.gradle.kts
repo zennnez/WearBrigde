@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "WearBridge"
-include(":app")
+include(":app", ":watchhook", ":xposed-stub")

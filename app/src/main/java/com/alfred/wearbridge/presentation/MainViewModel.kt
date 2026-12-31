@@ -31,6 +31,7 @@ import com.alfred.wearbridge.core.watchlink.WatchDebloatCatalog
 import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
 import com.alfred.wearbridge.core.watchlink.WatchPluginUiState
 import com.alfred.wearbridge.data.watchlink.WatchAdbState
+import com.alfred.wearbridge.data.watchlink.WatchHookBridgeState
 import com.alfred.wearbridge.data.apk.WatchApkStageResult
 import com.alfred.wearbridge.data.compat.AppAdaptationUiState
 import com.alfred.wearbridge.data.compat.CompatDiagnosticEnv
@@ -104,6 +105,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val watchApkRepository = container.watchApkRepository
     private val watchPluginRepository = container.watchPluginRepository
     private val watchAdbRepository = container.watchAdbRepository
+    private val watchHookBridgeRepository = container.watchHookBridgeRepository
     private val environmentRepository = container.environmentRepository
     private val healthBridgeRepository = container.healthBridgeRepository
     private val healthSyncScheduler = container.healthSyncScheduler
@@ -187,6 +189,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val hookCompat: HookCompatUiState,
         val watchPlugin: WatchPluginUiState,
         val watchAdb: WatchAdbState,
+        val watchHook: WatchHookBridgeState,
         val watchPluginUpdate: WatchPluginUpdateState,
         val deviceCapabilities: DeviceCapabilities,
         val adaptationState: AppAdaptationUiState?,
@@ -251,10 +254,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val watchPluginCombinedFlow = combine(
         watchPluginRepository.state,
         watchAdbRepository.state,
+        watchHookBridgeRepository.state,
         _watchPluginUpdate,
         platformAdaptationFlow,
-    ) { plugin, watchAdb, pluginUpdate, platformTriple ->
-        listOf(plugin, watchAdb, pluginUpdate, platformTriple)
+    ) { plugin, watchAdb, watchHook, pluginUpdate, platformTriple ->
+        listOf(plugin, watchAdb, watchHook, pluginUpdate, platformTriple)
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -267,9 +271,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ) { watchTelemetry, wifiSync, watchApkInstall, hookCompat, combined ->
         val watchPlugin = combined[0] as WatchPluginUiState
         val watchAdb = combined[1] as WatchAdbState
-        val watchPluginUpdate = combined[2] as WatchPluginUpdateState
+        val watchHook = combined[2] as WatchHookBridgeState
+        val watchPluginUpdate = combined[3] as WatchPluginUpdateState
         val (deviceCapabilities, adaptationState, selectedAppId) =
-            combined[3] as Triple<DeviceCapabilities, AppAdaptationUiState?, String?>
+            combined[4] as Triple<DeviceCapabilities, AppAdaptationUiState?, String?>
         CompanionSnapshot(
             watchTelemetry = watchTelemetry,
             wifiSync = wifiSync,
@@ -277,6 +282,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             hookCompat = hookCompat,
             watchPlugin = watchPlugin,
             watchAdb = watchAdb,
+            watchHook = watchHook,
             watchPluginUpdate = watchPluginUpdate,
             deviceCapabilities = deviceCapabilities,
             adaptationState = adaptationState,
@@ -304,6 +310,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             watchTelemetry = companion.watchTelemetry,
             watchPlugin = companion.watchPlugin,
             watchAdb = companion.watchAdb,
+            watchHook = companion.watchHook,
             watchPluginUpdate = companion.watchPluginUpdate,
             wifiSync = companion.wifiSync,
             watchApkInstall = companion.watchApkInstall,
@@ -729,6 +736,142 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             AppUiAction.DumpWatchPackages -> runWatchAdbTask { watchAdbRepository.dumpWatchPackages() }
             AppUiAction.RebootWatchAdb -> runWatchAdbTask { watchAdbRepository.rebootWatch() }
+
+            AppUiAction.PushWatchHookModule -> runWatchAdbTask {
+                val cfgJson = watchHookBridgeRepository.state.value.toConfigJson()
+                val res = watchAdbRepository.pushAndEnableWatchHookModule(cfgJson)
+                if (res.first) {
+                    watchHookBridgeRepository.applyAdbStatus(moduleInstalled = true, statusText = res.second)
+                }
+                res
+            }
+            AppUiAction.RefreshWatchHookStatus -> refreshWatchHookStatus()
+            is AppUiAction.ToggleWatchHookSetting -> {
+                val updated = watchHookBridgeRepository.updateSettings { cur ->
+                    when (action.key) {
+                        "unlockCameraController" -> cur.copy(unlockCameraController = action.enabled)
+                        "spoofLockedBootloader" -> cur.copy(spoofLockedBootloader = action.enabled)
+                        "unlockWatchShm" -> cur.copy(unlockWatchShm = action.enabled)
+                        "spoofManufacturerSamsung" -> cur.copy(spoofManufacturerSamsung = action.enabled)
+                        else -> cur
+                    }
+                }
+                syncWatchHookConfig(updated, restartTargets = false)
+            }
+            is AppUiAction.SetWatchHookCsc -> {
+                val updated = watchHookBridgeRepository.updateSettings {
+                    it.copy(cscSpoofCode = action.cscCode.trim().uppercase())
+                }
+                syncWatchHookConfig(updated, restartTargets = true)
+            }
+            is AppUiAction.SetWatchPayButtonRemap -> {
+                val updated = watchHookBridgeRepository.updateSettings {
+                    it.copy(remapPayButtonPkg = action.targetPackage.trim())
+                }
+                syncWatchHookConfig(updated, restartTargets = false)
+            }
+            AppUiAction.SyncWatchHookSettings -> syncWatchHookConfig(
+                watchHookBridgeRepository.state.value,
+                restartTargets = true,
+            )
+            AppUiAction.QueryWatchPaymentApps -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    val (ok, snap, msg) = watchAdbRepository.queryWatchPaymentApps()
+                    if (ok && snap != null) {
+                        watchHookBridgeRepository.applyAdbStatus(
+                            defaultPayComp = snap.defaultComponent,
+                            walletHolders = snap.walletHolders,
+                            nfcOn = snap.nfcOn,
+                            hceServices = snap.hceServices,
+                            statusText = msg,
+                        )
+                    }
+                    ok to msg
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("GET_STATUS")
+                }
+            }
+            is AppUiAction.SetWatchPaymentApp -> runWatchAdbTask {
+                val updated = watchHookBridgeRepository.updateSettings { cur ->
+                    cur.copy(
+                        defaultPaymentComponent = action.component.ifBlank { action.packageName },
+                        remapPayButtonPkg = if (action.remapPayButton) {
+                            if (action.packageName == PackageNames.SPAY_GEAR) "" else action.packageName
+                        } else {
+                            cur.remapPayButtonPkg
+                        },
+                    )
+                }
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.setWatchPaymentApp(
+                        packageName = action.packageName,
+                        component = action.component,
+                        updatedConfigJson = updated.toConfigJson(),
+                    )
+                } else {
+                    val args = buildJsonArgs(
+                        "packageName" to action.packageName,
+                        "component" to action.component,
+                        "remapPayButton" to action.remapPayButton,
+                    )
+                    watchHookBridgeRepository.sendCommandOverDataLayer("SET_PAYMENT_APP", args)
+                }
+            }
+            AppUiAction.PrepWatchCameraController -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.prepWatchCameraController()
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("PREP_CAMERA")
+                }
+            }
+            is AppUiAction.ToggleWatchOtaBlocker -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    val res = watchAdbRepository.toggleWatchOtaBlocker(action.block)
+                    if (res.first) {
+                        watchHookBridgeRepository.applyAdbStatus(fotaBlocked = action.block, statusText = res.second)
+                    }
+                    res
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "TOGGLE_FOTA",
+                        buildJsonArgs("block" to action.block),
+                    )
+                }
+            }
+            is AppUiAction.SetWatchTweaks -> runWatchAdbTask {
+                val args = buildString(96) {
+                    append('{')
+                    var first = true
+                    action.animScale?.let {
+                        PureJson.appendKey(this, "animScale", first = first)
+                        append(it)
+                        first = false
+                    }
+                    action.screenTimeoutMs?.let {
+                        PureJson.appendKey(this, "screenTimeoutMs", first = first)
+                        append(it)
+                    }
+                    append('}')
+                }
+                if (watchAdbRepository.state.value.connected) {
+                    val cmds = buildList {
+                        action.animScale?.let { s ->
+                            add("settings put global window_animation_scale $s")
+                            add("settings put global transition_animation_scale $s")
+                            add("settings put global animator_duration_scale $s")
+                        }
+                        action.screenTimeoutMs?.let { ms ->
+                            add("settings put system screen_off_timeout $ms")
+                        }
+                    }.joinToString("; ")
+                    watchAdbRepository.runCustomShellCommand(cmds, asRoot = true)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("SET_TWEAKS", args)
+                }
+            }
+            AppUiAction.BackupRootedWatchPartitions -> runWatchAdbTask {
+                watchAdbRepository.backupRootedWatchPartitions()
+            }
 
             AppUiAction.ClearEventLogs -> {
                 eventLogStore.clear()
@@ -2362,6 +2505,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 watchAdbRepository.runCustomShellCommand(command, asRoot)
             }
             emitMessage(msg.lines().lastOrNull().orEmpty().ifBlank { "Done" }, isError = !ok)
+        }
+    }
+
+    private fun refreshWatchHookStatus() {
+        runWatchAdbTask {
+            val dlRes = watchHookBridgeRepository.sendCommandOverDataLayer("GET_STATUS")
+            if (watchAdbRepository.state.value.connected) {
+                val (ok, snap, msg) = watchAdbRepository.queryWatchPaymentApps()
+                if (ok && snap != null) {
+                    watchHookBridgeRepository.applyAdbStatus(
+                        defaultPayComp = snap.defaultComponent,
+                        walletHolders = snap.walletHolders,
+                        nfcOn = snap.nfcOn,
+                        hceServices = snap.hceServices,
+                        statusText = msg,
+                    )
+                }
+                ok to msg
+            } else {
+                dlRes
+            }
+        }
+    }
+
+    private fun syncWatchHookConfig(updated: WatchHookBridgeState, restartTargets: Boolean) {
+        runWatchAdbTask {
+            val json = updated.toConfigJson(restartTargets = restartTargets)
+            if (watchAdbRepository.state.value.connected) {
+                val adbRes = watchAdbRepository.syncWatchHookConfigViaAdb(json, restartTargets = restartTargets)
+                // Also fire Data Layer sync opportunistically so WatchHook prefs stay in sync.
+                watchHookBridgeRepository.sendCommandOverDataLayer("SYNC_CONFIG", json)
+                adbRes
+            } else {
+                watchHookBridgeRepository.sendCommandOverDataLayer("SYNC_CONFIG", json)
+            }
         }
     }
 

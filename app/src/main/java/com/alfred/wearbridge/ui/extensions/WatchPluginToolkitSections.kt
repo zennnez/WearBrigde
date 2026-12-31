@@ -32,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.core.health.PureJson
 import com.alfred.wearbridge.core.watchlink.WatchDebloatCatalog
 import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
@@ -2126,6 +2127,247 @@ internal fun CustomHomeLauncherDialog(
                     text = "Set Home",
                     enabled = valid,
                     onClick = { onSetHome(launcherPkg.trim()) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WatchRootLspSuiteDialog(
+    show: Boolean,
+    adbConnected: Boolean,
+    watchHook: com.alfred.wearbridge.data.watchlink.WatchHookBridgeState,
+    onDismiss: () -> Unit,
+    onAction: (AppUiAction) -> Unit,
+) {
+    if (!show) return
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    val ready = !watchHook.busy
+    var cscInput by remember(show, watchHook.cscSpoofCode) { mutableStateOf(watchHook.cscSpoofCode) }
+    var customPayPkg by remember(show, watchHook.remapPayButtonPkg) { mutableStateOf(watchHook.remapPayButtonPkg) }
+
+    WindowDialog(
+        show = true,
+        title = "WatchHook LSPosed & Root Suite",
+        summary = watchHook.statusText,
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Module: ${if (watchHook.moduleActive) "LSPosed Active" else if (watchHook.moduleInstalled) "Installed" else "Not pushed"} · Root: ${if (watchHook.rootActive) "Active" else "Check"} · NFC: ${if (watchHook.nfcOn) "ON" else "OFF"}",
+                style = type.monoMeta,
+                color = colors.inkSecondary,
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ToolkitCommandChip(
+                    text = "Push WatchHook APK (ADB)",
+                    enabled = adbConnected && ready,
+                    onClick = { onAction(AppUiAction.PushWatchHookModule) },
+                )
+                ToolkitCommandChip(
+                    text = "Refresh Watch Status",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.RefreshWatchHookStatus) },
+                )
+                ToolkitCommandChip(
+                    text = "Prep Watch Camera",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.PrepWatchCameraController) },
+                )
+                ToolkitCommandChip(
+                    text = "Backup Boot & State (ADB)",
+                    enabled = adbConnected && ready,
+                    onClick = { onAction(AppUiAction.BackupRootedWatchPartitions) },
+                )
+            }
+
+            Text(
+                text = "Tap & Pay Default & Hardware Pay Button Remap",
+                style = type.caption,
+                color = colors.inkSecondary,
+            )
+            Text(
+                text = "Current Pay: ${watchHook.defaultPaymentComponent.ifBlank { "unknown" }} | Button Remap: ${watchHook.remapPayButtonPkg.ifBlank { "Stock Samsung Pay" }}",
+                style = type.monoMeta,
+                color = colors.inkTertiary,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ToolkitCommandChip(
+                    text = "Use Google Wallet",
+                    enabled = ready,
+                    onClick = {
+                        onAction(
+                            AppUiAction.SetWatchPaymentApp(
+                                packageName = PackageNames.GOOGLE_WALLET,
+                                component = "com.google.android.apps.walletnfcrel/com.google.android.gms.tapandpay.hce.service.TpHceService",
+                                remapPayButton = true,
+                            ),
+                        )
+                    },
+                )
+                ToolkitCommandChip(
+                    text = "Use Samsung Pay",
+                    enabled = ready,
+                    onClick = {
+                        onAction(
+                            AppUiAction.SetWatchPaymentApp(
+                                packageName = PackageNames.SPAY_GEAR,
+                                component = "",
+                                remapPayButton = true,
+                            ),
+                        )
+                    },
+                )
+                ToolkitCommandChip(
+                    text = "Query HCE Apps",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.QueryWatchPaymentApps) },
+                )
+                for (svc in watchHook.hceServices.take(4)) {
+                    val pkg = svc.substringBefore('/')
+                    ToolkitCommandChip(
+                        text = "Set ${pkg.substringAfterLast('.')}",
+                        enabled = ready,
+                        onClick = {
+                            onAction(
+                                AppUiAction.SetWatchPaymentApp(
+                                    packageName = pkg,
+                                    component = svc,
+                                    remapPayButton = true,
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    ToolkitInputField(
+                        value = customPayPkg,
+                        onValueChange = { customPayPkg = it },
+                        placeholder = "Pay button remap pkg (blank=stock)",
+                    )
+                }
+                ToolkitCommandChip(
+                    text = "Remap",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.SetWatchPayButtonRemap(customPayPkg.trim())) },
+                )
+            }
+
+            Text(
+                text = "LSPosed Watch Hooks & System Tweaks",
+                style = type.caption,
+                color = colors.inkSecondary,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ToolkitCommandChip(
+                    text = "Cam Unlock: ${if (watchHook.unlockCameraController) "ON" else "OFF"}",
+                    enabled = ready,
+                    onClick = {
+                        onAction(
+                            AppUiAction.ToggleWatchHookSetting(
+                                "unlockCameraController",
+                                !watchHook.unlockCameraController,
+                            ),
+                        )
+                    },
+                )
+                ToolkitCommandChip(
+                    text = "Bootloader Spoof: ${if (watchHook.spoofLockedBootloader) "ON" else "OFF"}",
+                    enabled = ready,
+                    onClick = {
+                        onAction(
+                            AppUiAction.ToggleWatchHookSetting(
+                                "spoofLockedBootloader",
+                                !watchHook.spoofLockedBootloader,
+                            ),
+                        )
+                    },
+                )
+                ToolkitCommandChip(
+                    text = "SHM Unlock: ${if (watchHook.unlockWatchShm) "ON" else "OFF"}",
+                    enabled = ready,
+                    onClick = {
+                        onAction(
+                            AppUiAction.ToggleWatchHookSetting(
+                                "unlockWatchShm",
+                                !watchHook.unlockWatchShm,
+                            ),
+                        )
+                    },
+                )
+                ToolkitCommandChip(
+                    text = "Block Watch OTA",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.ToggleWatchOtaBlocker(true)) },
+                )
+                ToolkitCommandChip(
+                    text = "Restore Watch OTA",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.ToggleWatchOtaBlocker(false)) },
+                )
+                ToolkitCommandChip(
+                    text = "0.5x Anim + 30s Screen",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.SetWatchTweaks(animScale = 0.5, screenTimeoutMs = 30_000L)) },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    ToolkitInputField(
+                        value = cscInput,
+                        onValueChange = { cscInput = it },
+                        placeholder = "Watch CSC spoof (KOO, XAA, INS, blank=off)",
+                    )
+                }
+                ToolkitCommandChip(
+                    text = "Set CSC",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.SetWatchHookCsc(cscInput.trim())) },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    text = "Close",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = "Sync & Restart Targets",
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.SyncWatchHookSettings) },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                 )

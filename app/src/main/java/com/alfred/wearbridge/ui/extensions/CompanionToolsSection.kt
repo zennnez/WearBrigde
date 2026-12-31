@@ -89,6 +89,7 @@ fun CompanionToolsSection(
     var showDebloatPresetsDialog by remember { mutableStateOf(false) }
     var showCustomLauncherDialog by remember { mutableStateOf(false) }
     var showMagiskManagerDialog by remember { mutableStateOf(false) }
+    var showWatchHookSuiteDialog by remember { mutableStateOf(false) }
     val magiskModulePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -311,6 +312,13 @@ fun CompanionToolsSection(
                         onAction(AppUiAction.RefreshWatchMagiskState)
                         showMagiskManagerDialog = true
                     },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "WatchHook LSPosed & Root Suite",
+                    summary = "Push watch module, Tap & Pay / Pay button remap, Camera prep, CSC/Bootloader spoof",
+                    summaryMaxLines = 2,
+                    onClick = { showWatchHookSuiteDialog = true },
                 )
                 CardDivider()
                 BridgeActionRow(
@@ -574,6 +582,14 @@ fun CompanionToolsSection(
         show = showMagiskManagerDialog,
         adb = adb,
         onDismiss = { showMagiskManagerDialog = false },
+        onAction = onAction,
+    )
+
+    WatchRootLspSuiteDialog(
+        show = showWatchHookSuiteDialog,
+        adbConnected = adbReady,
+        watchHook = state.watchHook,
+        onDismiss = { showWatchHookSuiteDialog = false },
         onAction = onAction,
     )
 }

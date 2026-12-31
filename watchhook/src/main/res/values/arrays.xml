@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="xposed_scope">
+        <item>com.samsung.android.watch.cameracontroller</item>
+        <item>com.samsung.android.wearable.sysui</item>
+        <item>com.samsung.android.shealthmonitor</item>
+        <item>com.samsung.android.wear.shealth</item>
+        <item>com.samsung.android.samsungpay.gear</item>
+        <item>com.samsung.android.cidmanager</item>
+    </string-array>
+</resources>

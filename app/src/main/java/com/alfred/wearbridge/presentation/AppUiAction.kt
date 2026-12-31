@@ -157,6 +157,27 @@ sealed interface AppUiAction {
     data object DumpWatchPackages : AppUiAction
     data object RebootWatchAdb : AppUiAction
 
+    // WatchHook LSPosed module & rooted watch control actions (ADB + Bluetooth Data Layer)
+    data object PushWatchHookModule : AppUiAction
+    data object RefreshWatchHookStatus : AppUiAction
+    data class ToggleWatchHookSetting(val key: String, val enabled: Boolean) : AppUiAction
+    data class SetWatchHookCsc(val cscCode: String) : AppUiAction
+    data class SetWatchPayButtonRemap(val targetPackage: String) : AppUiAction
+    data object SyncWatchHookSettings : AppUiAction
+    data object QueryWatchPaymentApps : AppUiAction
+    data class SetWatchPaymentApp(
+        val packageName: String,
+        val component: String = "",
+        val remapPayButton: Boolean = true,
+    ) : AppUiAction
+    data object PrepWatchCameraController : AppUiAction
+    data class ToggleWatchOtaBlocker(val block: Boolean) : AppUiAction
+    data class SetWatchTweaks(
+        val animScale: Double? = null,
+        val screenTimeoutMs: Long? = null,
+    ) : AppUiAction
+    data object BackupRootedWatchPartitions : AppUiAction
+
     data object ClearEventLogs : AppUiAction
     data object ClearSyncStats : AppUiAction
     data class CopyText(val label: String, val text: String) : AppUiAction

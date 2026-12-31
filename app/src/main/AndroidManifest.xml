@@ -94,7 +94,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Wear OS Data Layer listener for the DirtyFrag watch plugin (same package). -->
+        <!-- Wear OS Data Layer listener for the DirtyFrag watch plugin and WatchHook module. -->
         <service
             android:name=".WatchPluginListenerService"
             android:exported="true">
@@ -104,6 +104,13 @@
                     android:scheme="wear"
                     android:host="*"
                     android:pathPrefix="/wearbridge/watchplugin" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:scheme="wear"
+                    android:host="*"
+                    android:pathPrefix="/wearbridge/watchhook" />
             </intent-filter>
         </service>
 

@@ -166,6 +166,39 @@ android {
     }
 }
 
+abstract class CopyWatchHookAssetTask : DefaultTask() {
+    @get:InputFile
+    abstract val sourceApk: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copyApk() {
+        val target = outputDir.get().file("watchhook/wearbridge-watchhook.apk").asFile
+        target.parentFile.mkdirs()
+        sourceApk.get().asFile.copyTo(target, overwrite = true)
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val isRelease = variant.buildType == "release"
+        val watchHookTaskName = if (isRelease) ":watchhook:assembleRelease" else ":watchhook:assembleDebug"
+        val apkRelPath = if (isRelease) {
+            "outputs/apk/release/watchhook-release.apk"
+        } else {
+            "outputs/apk/debug/watchhook-debug.apk"
+        }
+        val capName = variant.name.replaceFirstChar { it.uppercase() }
+        val copyTask = tasks.register<CopyWatchHookAssetTask>("syncWatchHook${capName}Asset") {
+            dependsOn(watchHookTaskName)
+            sourceApk.set(project(":watchhook").layout.buildDirectory.file(apkRelPath))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copyTask, CopyWatchHookAssetTask::outputDir)
+    }
+}
+
 dependencies {
     // libxposed API 102 is provided at runtime by the framework (LSPosed/Vector).
     compileOnly("io.github.libxposed:api:102.0.0")

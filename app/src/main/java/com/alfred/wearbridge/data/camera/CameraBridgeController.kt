@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.DisplayMetrics
 import android.util.Log
+import android.util.Size
 import android.view.Display
 import com.alfred.wearbridge.core.camera.CameraProtocolCodec
 import com.alfred.wearbridge.core.camera.LiteMirroringProtocol
@@ -581,54 +582,85 @@ class CameraBridgeController internal constructor(
             relativePathLike: String = "DCIM/%",
         ): CapturedThumbnail? = try {
             val minDateAddedSec = ((sinceEpochMs - 2_000L) / 1000L).coerceAtLeast(0L)
-            val projection = arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.DATE_ADDED,
-                MediaStore.Images.Media.DATE_TAKEN,
-                MediaStore.Images.Media.RELATIVE_PATH,
+            val imageMatch = queryLatestMediaRow(
+                context = context,
+                collectionUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                minDateAddedSec = minDateAddedSec,
+                relativePathLike = relativePathLike,
             )
-            val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ? AND " +
-                "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
-            val selectionArgs = arrayOf(minDateAddedSec.toString(), relativePathLike)
-            val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
+            val videoMatch = queryLatestMediaRow(
+                context = context,
+                collectionUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                minDateAddedSec = minDateAddedSec,
+                relativePathLike = relativePathLike,
+            )
+            val isVideo = videoMatch != null && (imageMatch == null || videoMatch.second >= imageMatch.second)
+            val matchedUri = if (isVideo) videoMatch?.first else imageMatch?.first
+            val matchedTimeMs = if (isVideo) (videoMatch?.second ?: System.currentTimeMillis()) else (imageMatch?.second ?: System.currentTimeMillis())
 
-            var matchedUri: Uri? = null
-            var matchedTimeMs = System.currentTimeMillis()
+            val uri = matchedUri ?: return null
+            val jpegBytes = if (isVideo) {
+                decodeVideoThumbnailJpeg(context, uri)
+            } else {
+                decodeAndScaleThumbnailJpeg(context, uri)
+            } ?: return null
+            CapturedThumbnail(
+                jpegBytes = jpegBytes,
+                mimeType = if (isVideo) "video/mp4" else MediaBridgeContract.MIME_IMAGE_JPEG,
+                timestampMs = matchedTimeMs,
+            )
+        } catch (t: Throwable) {
+            Log.w(PackageNames.LOG_TAG, "CameraBridgeController: MediaStore thumbnail query failed", t)
+            null
+        }
+
+        private fun queryLatestMediaRow(
+            context: Context,
+            collectionUri: Uri,
+            minDateAddedSec: Long,
+            relativePathLike: String,
+        ): Pair<Uri, Long>? {
+            val projection = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.DATE_TAKEN,
+            )
+            val selection = "${MediaStore.MediaColumns.DATE_ADDED} >= ? AND " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val selectionArgs = arrayOf(minDateAddedSec.toString(), relativePathLike)
+            val sortOrder = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
             context.contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                collectionUri,
                 projection,
                 selection,
                 selectionArgs,
                 sortOrder,
             )?.use { cursor ->
                 if (cursor.moveToFirst()) {
-                    val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                    val takenIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
-                    val addedIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
-                    val id = cursor.getLong(idIdx)
-                    matchedUri = ContentUris.withAppendedId(
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                        id,
-                    )
+                    val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+                    val takenIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                    val addedIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
                     val taken = if (takenIdx >= 0) cursor.getLong(takenIdx) else 0L
                     val added = if (addedIdx >= 0) cursor.getLong(addedIdx) * 1000L else 0L
-                    matchedTimeMs = when {
+                    val ts = when {
                         taken > 0L -> taken
                         added > 0L -> added
                         else -> System.currentTimeMillis()
                     }
+                    return ContentUris.withAppendedId(collectionUri, id) to ts
                 }
             }
+            return null
+        }
 
-            val uri = matchedUri ?: return null
-            val jpegBytes = decodeAndScaleThumbnailJpeg(context, uri) ?: return null
-            CapturedThumbnail(
-                jpegBytes = jpegBytes,
-                mimeType = MediaBridgeContract.MIME_IMAGE_JPEG,
-                timestampMs = matchedTimeMs,
-            )
-        } catch (t: Throwable) {
-            Log.w(PackageNames.LOG_TAG, "CameraBridgeController: MediaStore thumbnail query failed", t)
+        private fun decodeVideoThumbnailJpeg(context: Context, uri: Uri): ByteArray? = try {
+            val edge = MediaBridgeContract.THUMBNAIL_MAX_EDGE_PX
+            val bmp = context.contentResolver.loadThumbnail(uri, Size(edge, edge), null)
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, MediaBridgeContract.THUMBNAIL_JPEG_QUALITY, out)
+            bmp.recycle()
+            out.toByteArray()
+        } catch (_: Throwable) {
             null
         }
 

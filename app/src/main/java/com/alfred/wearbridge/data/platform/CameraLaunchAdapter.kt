@@ -48,7 +48,10 @@ object XiaomiCameraAdapter : CameraLaunchAdapter {
     ): List<Intent> = buildActions(mode, secureLockscreen).map { action ->
         Intent(action).apply {
             setPackage(PackageNames.CAMERA)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    if (mode.equals("Video", ignoreCase = true)) Intent.FLAG_ACTIVITY_CLEAR_TOP else Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
             putExtra("android.intent.extras.CAMERA_FACING", if (frontLens) 1 else 0)
             putExtra("android.intent.extra.USE_FRONT_CAMERA", frontLens)
         }
@@ -62,8 +65,9 @@ object XiaomiCameraAdapter : CameraLaunchAdapter {
         val action = primaryRootAction(mode, secureLockscreen)
         val facing = if (frontLens) 1 else 0
         val useFront = if (frontLens) "true" else "false"
+        val clearTop = if (mode.equals("Video", ignoreCase = true)) " --activity-clear-top" else ""
         return listOf(
-            "am start -a $action -p ${PackageNames.CAMERA} " +
+            "am start$clearTop -a $action -p ${PackageNames.CAMERA} " +
                 "--ei android.intent.extras.CAMERA_FACING $facing " +
                 "--ez android.intent.extra.USE_FRONT_CAMERA $useFront",
             "am start -n ${MediaBridgeContract.XIAOMI_CAMERA_ACTIVITY}",
@@ -115,13 +119,14 @@ class DefaultSystemCameraAdapter(
         val action = primaryRootAction(mode, secureLockscreen)
         val facing = if (frontLens) 1 else 0
         val useFront = if (frontLens) "true" else "false"
-        val implicitCmd = "am start -a $action " +
+        val clearTop = if (mode.equals("Video", ignoreCase = true)) " --activity-clear-top" else ""
+        val implicitCmd = "am start$clearTop -a $action " +
             "--ei android.intent.extras.CAMERA_FACING $facing " +
             "--ez android.intent.extra.USE_FRONT_CAMERA $useFront"
         val pkg = targetPackage
         return if (pkg != null) {
             listOf(
-                "am start -a $action -p $pkg " +
+                "am start$clearTop -a $action -p $pkg " +
                     "--ei android.intent.extras.CAMERA_FACING $facing " +
                     "--ez android.intent.extra.USE_FRONT_CAMERA $useFront",
                 implicitCmd,
@@ -139,7 +144,8 @@ class DefaultSystemCameraAdapter(
         if (explicitPackage != null) {
             setPackage(explicitPackage)
         }
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val clearTop = if (action == MediaStore.INTENT_ACTION_VIDEO_CAMERA) Intent.FLAG_ACTIVITY_CLEAR_TOP else Intent.FLAG_ACTIVITY_SINGLE_TOP
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or clearTop)
         putExtra("android.intent.extras.CAMERA_FACING", if (frontLens) 1 else 0)
         putExtra("android.intent.extra.USE_FRONT_CAMERA", frontLens)
     }

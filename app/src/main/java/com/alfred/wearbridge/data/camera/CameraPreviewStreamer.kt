@@ -216,7 +216,7 @@ class ProcessCameraPreviewStreamer(
             val innerCmd =
                 "CLASSPATH=\"$apkPath\"; export CLASSPATH; " +
                     "if command -v runcon >/dev/null 2>&1 && " +
-                    "runcon u:r:shell:s0 /system/bin/sh -c \"test -r $apkPath\" >/dev/null 2>&1; then " +
+                    "runcon u:r:shell:s0 /system/bin/sh -c \"test -r $apkPath && /system/bin/app_process --help >/dev/null 2>&1\" >/dev/null 2>&1; then " +
                     "exec runcon u:r:shell:s0 /system/bin/app_process $appArgs; " +
                     "else exec /system/bin/app_process $appArgs; fi"
 

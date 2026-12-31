@@ -217,14 +217,22 @@ class CameraBridgeController internal constructor(
 
             MediaBridgeContract.CMD_REQUEST_SWITCH_TO_PHOTO -> {
                 val snap = updateState { it.copy(modeName = "Photo", isRecording = false) }
-                launchCameraWithFallback(mode = "Photo", frontLens = snap.lensState == "front")
+                launchCameraWithFallback(
+                    mode = "Photo",
+                    frontLens = snap.lensState == "front",
+                    forceRestartIfOplus = true,
+                )
                 pushCameraModeState(targetPlugin, "Photo")
                 pushCurrentStates(targetPlugin)
             }
 
             MediaBridgeContract.CMD_REQUEST_SWITCH_TO_VIDEO -> {
                 val snap = updateState { it.copy(modeName = "Video") }
-                launchCameraWithFallback(mode = "Video", frontLens = snap.lensState == "front")
+                launchCameraWithFallback(
+                    mode = "Video",
+                    frontLens = snap.lensState == "front",
+                    forceRestartIfOplus = true,
+                )
                 pushCameraModeState(targetPlugin, "Video")
                 pushCurrentStates(targetPlugin)
             }
@@ -327,6 +335,7 @@ class CameraBridgeController internal constructor(
                 launchCameraWithFallback(
                     mode = nextState.modeName,
                     frontLens = nextState.lensState == "front",
+                    forceRestartIfOplus = true,
                 )
                 broadcastStatePush(
                     targetPlugin,
@@ -415,11 +424,19 @@ class CameraBridgeController internal constructor(
         }
     }
 
-    private fun launchCameraWithFallback(mode: String, frontLens: Boolean) {
+    private fun launchCameraWithFallback(
+        mode: String,
+        frontLens: Boolean,
+        forceRestartIfOplus: Boolean = false,
+    ) {
+        val adapter = cameraAdapterProvider()
+        if (forceRestartIfOplus && adapter.targetPackage == PackageNames.OPLUS_CAMERA) {
+            shell.exec("am force-stop ${PackageNames.OPLUS_CAMERA}", timeoutSec = 3L)
+            safeSleep(150L)
+        }
         if (launchCameraIntent(mode, frontLens)) {
             return
         }
-        val adapter = cameraAdapterProvider()
         val commands = adapter.buildRootLaunchCommands(
             mode = mode,
             frontLens = frontLens,

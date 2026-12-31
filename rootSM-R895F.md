@@ -67,19 +67,10 @@ lz4 -d -f /sdcard/WearBridge/watch_root/boot.img.lz4 /sdcard/WearBridge/watch_ro
    - Samsung OSRC kernel mirror reference: <https://github.com/djb77/samsung-kernel>
 
 ### Rebuilding `dfroot_w4.ko` for `SM-R895F` (from `docs/BUILDING.md`)
-1. Extract `vmlinux` / symbol CRCs from your `SM-R895F` kernel build into `src/Module.symvers.watch4`.
-2. Ensure `$KDIR` (`SM-R895F` `5.15.180` kernel tree) has `autoconf.h` with `CONFIG_DEBUG_INFO_BTF_MODULES=1` and `CONFIG_PAHOLE_VERSION=119`, and `vermagic` matches `adb shell uname -r` on `SM-R895F`.
-3. Build the module with AOSP clang (`r450784e`):
-   ```sh
-   PATH="$KERNEL_TC:$PATH" make -C "$KDIR" M="$(pwd)/src" \
-     CC="$KERNEL_TC/clang" LD="$KERNEL_TC/ld.lld" AR="$KERNEL_TC/llvm-ar" \
-     NM="$KERNEL_TC/llvm-nm" OBJCOPY="$KERNEL_TC/llvm-objcopy" STRIP="$KERNEL_TC/llvm-strip" \
-     LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-     KBUILD_EXTRA_SYMBOLS="$(pwd)/src/Module.symvers.watch4" modules
-   "$KERNEL_TC/llvm-strip" --strip-unneeded src/dfroot_w4.ko
-   strings src/dfroot_w4.ko | grep vermagic
-   ```
-4. Patch `/sdcard/WearBridge/watch_root/boot.img` with **Magisk 31.1** (`magisk-boot.img`), place the rebuilt `dfroot_w4.ko` + `oneui8-r870` userland files in `/sdcard/WearBridge/watch_root/`, and run DirtyFrag over Wireless ADB.
+1. Layer the 3 Samsung OSRC archives in order: `SM-R865F_EUR_Opensource.zip` (`R865FXXU1JYL6` base) → `SM-R895F_EUR_Opensource_R895FXXU1JYL6_diff.zip` → `R865FXXS2JZE1_kernel.tar.gz` (from the `JZG3` zip).
+2. Configure with `s5e5515-wiseulue_defconfig`, set `CONFIG_LOCALVERSION="-33003255-abR895FXXS2JZG3"`, `touch .scmversion` (so `UTS_RELEASE` has no trailing `+`), and run `make modules_prepare`.
+3. Build `dfroot_w4.ko` with `KBUILD_EXTRA_SYMBOLS="$(pwd)/src/Module.symvers.watch4"`, strip with `llvm-strip --strip-unneeded`, and verify `vermagic` matches `5.15.180-33003255-abR895FXXS2JZG3`.
+4. Patch `boot.img` with **Magisk 31.1** (wait for `boot_patch.sh` to exit `0` — `magiskboot repack` takes ~90–120s on the watch CPU), verify `header_version == 2` and `dtb_size == 116976` intact, pad & AVB-sign (`SHA256_RSA4096`) to the exact `37,748,736` bytes (`avbtool.py`) so no stale `AVB0`/`AVBf` footer remains on `/dev/block/by-name/boot`, flash via DirtyFrag, and **Wipe data / Factory reset** in recovery if it bootloops on first boot.
 
 ---
 

@@ -455,7 +455,7 @@ class WatchAdbRepository(
             ?.substringAfter('=')?.trim()?.substringBefore(' ')?.toDoubleOrNull() ?: 0.0
         val warnings = buildList {
             if (buildLine.isNotBlank() && !buildLine.endsWith("JZG3")) {
-                add("WARNING: Build '$buildLine' is not R860XXS2JZG3/R870XXS2JZG3 — stock DirtyFrag binaries will NOT match this kernel!")
+                add("WARNING: Build '$buildLine' is not JZG3 — stock DirtyFrag binaries will NOT match this kernel!")
             }
             if (lockedLine == "1") {
                 add("WARNING: Bootloader is still LOCKED (ro.boot.flash.locked=1). Unlock bootloader first!")
@@ -472,7 +472,7 @@ class WatchAdbRepository(
                 warnings.forEach { appendLine(it) }
             }
             appendLine("=== Phone Staging ($WATCH_ROOT_DIR) ===")
-            append(localRes.text.ifBlank { "(empty — place boot.img or AP_*.tar.md5, Magisk*.apk, oneui8-r870/oneui8-r860 files, gw4-adb-keeper.apk)" })
+            append(localRes.text.ifBlank { "(empty — place boot.img or AP_*.tar.md5, Magisk*.apk, oneui8-r860/r870/r890/r895 files, gw4-adb-keeper.apk)" })
         }
         val summary = warnings.firstOrNull() ?: if (watchRes.ok) "Watch4 root readiness checked" else "Watch4 root check failed"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = combined) }
@@ -508,7 +508,7 @@ class WatchAdbRepository(
         val cmds = buildString {
             append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'rm -rf /data/local/tmp/magisk-patch && mkdir -p /data/local/tmp/magisk-patch' && ")
             append("if [ -d ${shellQuote("$WATCH_ROOT_DIR/magisk-patch")} ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/.")} /data/local/tmp/magisk-patch/; fi && ")
-            append("for f in boot_patch.sh util_functions.sh magiskboot magiskinit magisk32 stub.apk boot.img boot.img.lz4; do ")
+            append("for f in boot_patch.sh util_functions.sh magiskboot magiskinit magisk init-ld magisk32 stub.apk boot.img boot.img.lz4; do ")
             append("if [ -f ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" /data/local/tmp/magisk-patch/\"\$f\"; fi; ")
             append("done && ")
             append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'cd /data/local/tmp/magisk-patch && chmod 0755 * 2>/dev/null || true; ")
@@ -519,7 +519,7 @@ class WatchAdbRepository(
             append("cp -f ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")} && ")
             append("test -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")}")
         }
-        val res = shell.exec(cmds, timeoutSec = 120L)
+        val res = shell.exec(cmds, timeoutSec = 180L)
         val summary = if (res.ok) "Patched boot.img on watch -> $WATCH_ROOT_DIR/magisk-boot.img" else "On-watch boot patch failed"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
@@ -535,7 +535,7 @@ class WatchAdbRepository(
         ).text
         val lockCheck = preRes.lines().firstOrNull { it.startsWith("LOCKED=") }?.substringAfter('=').orEmpty().trim()
         if (probe.displayId.isNotBlank() && !probe.displayId.endsWith("JZG3")) {
-            val msg = "Aborted: Build '${probe.displayId}' is not JZG3 (DirtyFrag binaries only match R860XXS2JZG3/R870XXS2JZG3)"
+            val msg = "Aborted: Build '${probe.displayId}' is not JZG3 (DirtyFrag binaries only match R860/R870/R890/R895F JZG3)"
             _state.update { it.copy(busy = false, statusText = msg) }
             return false to msg
         }
@@ -547,17 +547,20 @@ class WatchAdbRepository(
 
         val modelDir = when {
             probe.model.contains("R860", ignoreCase = true) -> "$WATCH_ROOT_DIR/oneui8-r860"
+            probe.model.contains("R890", ignoreCase = true) -> "$WATCH_ROOT_DIR/oneui8-r890"
+            probe.model.contains("R895", ignoreCase = true) -> "$WATCH_ROOT_DIR/oneui8-r895"
             else -> "$WATCH_ROOT_DIR/oneui8-r870"
         }
         val stageCheck = shell.exec(
             "SRC_DIR=${shellQuote(WATCH_ROOT_DIR)}; " +
                 "if [ -d ${shellQuote(modelDir)} ]; then SRC_DIR=${shellQuote(modelDir)}; fi; " +
-                "test -f \"\$SRC_DIR/dirtyfrag_exploit\" && test -f \"\$SRC_DIR/classes.dex\" && test -f \"\$SRC_DIR/dirtyfrag.ko\" && " +
+                "test -f \"\$SRC_DIR/dirtyfrag_exploit\" && test -f \"\$SRC_DIR/df_shellcode.bin\" && test -f \"\$SRC_DIR/classes.dex\" && " +
+                "(test -f \"\$SRC_DIR/dfroot_w4.ko\" || test -f \"\$SRC_DIR/dfroot.ko\" || test -f \"\$SRC_DIR/dirtyfrag.ko\") && " +
                 "(test -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} || test -s ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")})",
             timeoutSec = 5L,
         )
         if (!stageCheck.ok) {
-            val msg = "Missing dirtyfrag_exploit, classes.dex, dirtyfrag.ko, or magisk-boot.img in $WATCH_ROOT_DIR (or $modelDir)"
+            val msg = "Missing dirtyfrag_exploit, df_shellcode.bin, classes.dex, dfroot_w4.ko, or magisk-boot.img in $WATCH_ROOT_DIR (or $modelDir)"
             _state.update { it.copy(busy = false, statusText = msg) }
             return false to msg
         }
@@ -567,16 +570,21 @@ class WatchAdbRepository(
             append("SRC_DIR=${shellQuote(WATCH_ROOT_DIR)}; ")
             append("if [ -d ${shellQuote(modelDir)} ]; then SRC_DIR=${shellQuote(modelDir)}; fi; ")
             append("if [ -f \"\$SRC_DIR/dfroot_bootstrap\" ]; then sed -i 's/\\r\$//' \"\$SRC_DIR/dfroot_bootstrap\"; fi; ")
-            append("for f in dirtyfrag_exploit dirtyfrag.ko splicehelper classes.dex dfroot_bootstrap; do ")
+            append("for f in dirtyfrag_exploit df_shellcode.bin splicehelper classes.dex dfroot_bootstrap; do ")
             append("if [ -f \"\$SRC_DIR/\$f\" ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push \"\$SRC_DIR/\$f\" /data/local/tmp/\"\$f\"; ")
             append("elif [ -f ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" /data/local/tmp/\"\$f\"; fi; ")
             append("done && ")
+            append("KO_SRC=\"\$SRC_DIR/dfroot_w4.ko\"; ")
+            append("if [ ! -f \"\$KO_SRC\" ]; then KO_SRC=\"\$SRC_DIR/dfroot.ko\"; fi; ")
+            append("if [ ! -f \"\$KO_SRC\" ]; then KO_SRC=\"\$SRC_DIR/dirtyfrag.ko\"; fi; ")
+            append("if [ ! -f \"\$KO_SRC\" ]; then KO_SRC=${shellQuote("$WATCH_ROOT_DIR/dfroot_w4.ko")}; fi; ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push \"\$KO_SRC\" /data/local/tmp/dfroot.ko && ")
             append("if [ -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} /data/local/tmp/magisk-boot.img; ")
             append("else ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")} /data/local/tmp/magisk-boot.img; fi && ")
             append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'chmod 0755 /data/local/tmp/dirtyfrag_exploit /data/local/tmp/splicehelper /data/local/tmp/dfroot_bootstrap 2>/dev/null || true; ")
             append("rm -f /data/local/tmp/df_setup.log; ")
-            append("CLASSPATH=/data/local/tmp/classes.dex app_process /data/local/tmp DirtyFragSetup >/data/local/tmp/df_setup.log 2>&1 & ")
-            append("SETUP_PID=\$!; sleep 3; /data/local/tmp/dirtyfrag_exploit; EX_CODE=\$?; ")
+            append("CLASSPATH=/data/local/tmp/classes.dex app_process /system/bin DirtyFragSetup >/data/local/tmp/df_setup.log 2>&1 & ")
+            append("SETUP_PID=\$!; for i in \$(seq 1 20); do grep -q \"OK encap=\" /data/local/tmp/df_setup.log 2>/dev/null && break; sleep 1; done; /data/local/tmp/dirtyfrag_exploit; EX_CODE=\$?; ")
             append("kill \$SETUP_PID 2>/dev/null || true; ")
             append("echo \"=== /dev markers ===\"; ls -la /dev/df* 2>/dev/null || echo none; ")
             append("echo \"=== df_setup.log ===\"; tail -n 20 /data/local/tmp/df_setup.log 2>/dev/null || true; ")
@@ -633,6 +641,8 @@ class WatchAdbRepository(
                 "assets/stub.apk" to "stub.apk",
                 "lib/armeabi-v7a/libmagiskboot.so" to "magiskboot",
                 "lib/armeabi-v7a/libmagiskinit.so" to "magiskinit",
+                "lib/armeabi-v7a/libmagisk.so" to "magisk",
+                "lib/armeabi-v7a/libinit-ld.so" to "init-ld",
                 "lib/armeabi-v7a/libmagisk32.so" to "magisk32",
             )
             if (!outDir.exists()) outDir.mkdirs()

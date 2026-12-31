@@ -448,9 +448,9 @@ fun CompanionToolsSection(
         summary = "1. Watch: Enable Developer options → OEM unlocking, then reboot to boot menu (hold both buttons → press Power 3x) to unlock bootloader.\n" +
             "2. Wait until post-boot load settles, then connect Watch Wireless ADB above.\n" +
             "3. Place files in /sdcard/WearBridge/watch_root/:\n" +
-            "   • boot.img (or boot.img.lz4 / AP_*.tar.md5 from Bifrost JZG3 matching SM-R860/SM-R870)\n" +
+            "   • boot.img (or boot.img.lz4 / AP_*.tar.md5 from JZG3 matching SM-R860/SM-R870/SM-R890/SM-R895F)\n" +
             "   • Magisk 31.1 APK (Magisk*.apk — armeabi-v7a binaries are auto-extracted)\n" +
-            "   • oneui8-r870/ or oneui8-r860/ (dirtyfrag_exploit, dirtyfrag.ko, splicehelper, classes.dex, dfroot_bootstrap)\n" +
+            "   • oneui8-r860/, oneui8-r870/, oneui8-r890/, or oneui8-r895/ (dirtyfrag_exploit, df_shellcode.bin, dfroot_w4.ko, splicehelper, classes.dex, dfroot_bootstrap)\n" +
             "   • Optional: gw4-adb-keeper.apk\n" +
             "4. Run Check Watch4 Root Readiness → Patch boot.img On-Watch → Run DirtyFrag Root Exploit (~5 min) → Install Magisk APK.",
         confirmText = "Check Readiness",

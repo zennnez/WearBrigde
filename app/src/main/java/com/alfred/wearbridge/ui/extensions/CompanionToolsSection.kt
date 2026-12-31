@@ -686,8 +686,8 @@ private fun WatchMagiskManagerDialog(
                     modifier = Modifier
                         .weight(1f)
                         .clip(WearBridgeTokens.CardShape)
-                        .background(colors.wellRest)
-                        .border(1.dp, colors.stroke, WearBridgeTokens.CardShape)
+                        .background(colors.well)
+                        .border(1.dp, colors.controlBorder, WearBridgeTokens.CardShape)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 ) {
                     if (pkgInput.isEmpty()) {

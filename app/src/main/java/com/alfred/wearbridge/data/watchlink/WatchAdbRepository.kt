@@ -13,6 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -105,8 +110,17 @@ class WatchAdbRepository(
             return next
         }
 
+        val devRes = shell.exec("${adbBinCmd(adbBin)} devices 2>/dev/null || true", timeoutSec = 5L)
+        val onlineNet = devRes.text.lines()
+            .mapNotNull { line ->
+                val parts = line.trim().split(Regex("\\s+"))
+                if (parts.size >= 2 && parts[1] == "device" && SAFE_ENDPOINT_REGEX.matches(parts[0])) parts[0] else null
+            }
+
         val mdns = discoverMdnsEndpoints(adbBin)
-        var currentEndpoint = _state.value.endpoint.ifBlank { mdns.firstOrNull().orEmpty() }
+        var currentEndpoint = onlineNet.firstOrNull { it == _state.value.endpoint }
+            ?: onlineNet.firstOrNull()
+            ?: _state.value.endpoint.ifBlank { mdns.firstOrNull().orEmpty() }
         if (currentEndpoint.isNotBlank() && _state.value.endpoint.isBlank()) {
             prefs?.edit()?.putString(KEY_ENDPOINT, currentEndpoint)?.apply()
         }
@@ -179,8 +193,18 @@ class WatchAdbRepository(
             cmds += "${adbBinCmd(adbBin)} pair ${shellQuote(cleanPairEndpoint)} ${shellQuote(cleanPairCode)}"
         }
         cmds += "${adbBinCmd(adbBin)} connect ${shellQuote(cleanConnect)}"
-        val res = shell.exec(*cmds.toTypedArray(), timeoutSec = 25L)
-        val probe = probeWatchProperties(adbBin, cleanConnect)
+        var res = shell.exec(*cmds.toTypedArray(), timeoutSec = 25L)
+        var probe = probeWatchProperties(adbBin, cleanConnect)
+        if (!probe.connected && cleanPairEndpoint.isNotBlank() && cleanPairCode.isNotBlank()) {
+            // Wear OS TLS pairing sometimes requires a fresh adb server before connect succeeds.
+            res = shell.exec(
+                "${adbBinCmd(adbBin)} kill-server >/dev/null 2>&1 || true",
+                "${adbBinCmd(adbBin)} start-server >/dev/null 2>&1 || true",
+                "${adbBinCmd(adbBin)} connect ${shellQuote(cleanConnect)}",
+                timeoutSec = 25L,
+            )
+            probe = probeWatchProperties(adbBin, cleanConnect)
+        }
         val ok = res.ok && probe.connected
         val status = if (ok) {
             "Connected to ${probe.model.ifBlank { cleanConnect }}"
@@ -334,9 +358,9 @@ class WatchAdbRepository(
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         _state.update { it.copy(busy = true, statusText = "Inspecting watch home launcher & RAM…") }
         val watchCmd = buildString {
-            append("echo HOME=\$(cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null | tail -n 1); ")
-            append("echo LAUNCHERS=; cmd package query-activities --brief -c android.intent.category.HOME 2>/dev/null || true; ")
-            append("echo RAM=; dumpsys meminfo 2>/dev/null | grep -E 'Free RAM|Used RAM|Total RAM' | head -n 5; ")
+            append("echo HOME=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1); ")
+            append("echo LAUNCHERS=; cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null || true; ")
+            append("echo RAM=; grep -E 'MemTotal|MemFree|MemAvailable' /proc/meminfo 2>/dev/null; ")
             append("echo DISABLED_COUNT=\$(pm list packages -d 2>/dev/null | wc -l)")
         }
         val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 20L)
@@ -670,12 +694,92 @@ class WatchAdbRepository(
 
     private fun discoverMdnsEndpoints(adbBin: String): List<String> {
         val discovered = linkedSetOf<String>()
+        discovered += discoverMdnsViaUdp()
         discovered += discoverMdnsViaNsd()
         val res = shell.exec("${adbBinCmd(adbBin)} mdns services 2>/dev/null || true", timeoutSec = 8L)
         if (res.ok) {
             MDNS_ENDPOINT_REGEX.findAll(res.text).forEach { discovered += it.value }
         }
         return discovered.toList()
+    }
+
+    private fun discoverMdnsViaUdp(): List<String> {
+        val localIps = runCatching {
+            Collections.list(NetworkInterface.getNetworkInterfaces())
+                .flatMap { Collections.list(it.inetAddresses) }
+                .filterIsInstance<Inet4Address>()
+                .mapNotNull { it.hostAddress }
+                .toSet()
+        }.getOrDefault(emptySet())
+
+        val found = linkedSetOf<String>()
+        runCatching {
+            DatagramSocket().use { socket ->
+                socket.soTimeout = 1500
+                val query = buildMdnsPtrQuery("_adb-tls-connect._tcp.local")
+                val group = InetAddress.getByName("224.0.0.251")
+                socket.send(DatagramPacket(query, query.size, group, 5353))
+                val buf = ByteArray(4096)
+                val deadline = System.currentTimeMillis() + 1600L
+                while (System.currentTimeMillis() < deadline) {
+                    val packet = DatagramPacket(buf, buf.size)
+                    try {
+                        socket.receive(packet)
+                    } catch (_: Throwable) {
+                        break
+                    }
+                    val senderIp = packet.address?.hostAddress?.trim().orEmpty()
+                    if (senderIp.isBlank() || senderIp.contains(':') || senderIp in localIps) continue
+                    val ports = parseSrvPorts(buf, packet.length)
+                    // Reverse so newest service instance (e.g. "(2)") is tried before stale cached ports.
+                    for (port in ports.asReversed()) {
+                        found += "$senderIp:$port"
+                    }
+                }
+            }
+        }
+        return found.toList()
+    }
+
+    private fun buildMdnsPtrQuery(service: String): ByteArray {
+        val labels = service.split('.').filter { it.isNotEmpty() }
+        val qnameLen = labels.sumOf { 1 + it.length } + 1
+        val out = ByteArray(12 + qnameLen + 4)
+        out[5] = 1 // QDCOUNT = 1
+        var idx = 12
+        for (label in labels) {
+            val bytes = label.toByteArray(Charsets.US_ASCII)
+            out[idx++] = bytes.size.toByte()
+            System.arraycopy(bytes, 0, out, idx, bytes.size)
+            idx += bytes.size
+        }
+        out[idx++] = 0 // root
+        out[idx++] = 0
+        out[idx++] = 12 // QTYPE = PTR
+        out[idx++] = 0
+        out[idx] = 1 // QCLASS = IN
+        return out
+    }
+
+    private fun parseSrvPorts(data: ByteArray, length: Int): List<Int> {
+        val ports = mutableListOf<Int>()
+        var i = 0
+        while (i <= length - 16) {
+            val typeHi = data[i].toInt() and 0xFF
+            val typeLo = data[i + 1].toInt() and 0xFF
+            val clsHi = data[i + 2].toInt() and 0xFF
+            val clsLo = data[i + 3].toInt() and 0xFF
+            if (typeHi == 0x00 && typeLo == 0x21 && (clsHi == 0x00 || clsHi == 0x80) && clsLo == 0x01) {
+                val port = ((data[i + 14].toInt() and 0xFF) shl 8) or (data[i + 15].toInt() and 0xFF)
+                if (port in 1024..65535 && port !in ports) {
+                    ports += port
+                }
+                i += 16
+            } else {
+                i++
+            }
+        }
+        return ports
     }
 
     @Suppress("DEPRECATION")
@@ -709,7 +813,6 @@ class WatchAdbRepository(
                                 val port = info?.port ?: 0
                                 if (host.isNotBlank() && port in 1..65535 && !host.contains(':')) {
                                     found += "$host:$port"
-                                    latch.countDown()
                                 }
                             }
                         },

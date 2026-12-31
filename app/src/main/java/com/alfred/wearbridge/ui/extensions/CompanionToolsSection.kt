@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.alfred.wearbridge.core.camera.MediaBridgeContract
 import com.alfred.wearbridge.core.camera.VoiceRecorderPathPolicy
 import com.alfred.wearbridge.core.config.SyncConfig
-import com.alfred.wearbridge.core.json.PureJson
+import com.alfred.wearbridge.core.health.PureJson
 import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
 import com.alfred.wearbridge.presentation.AppUiAction
 import com.alfred.wearbridge.presentation.AppUiState

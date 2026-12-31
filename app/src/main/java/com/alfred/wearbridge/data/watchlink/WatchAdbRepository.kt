@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.File
+import java.util.zip.ZipFile
 
 /** Live status of the phone-to-watch Wireless ADB automation channel. */
 data class WatchAdbState(

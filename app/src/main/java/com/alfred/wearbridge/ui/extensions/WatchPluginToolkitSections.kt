@@ -1875,7 +1875,7 @@ internal fun DebloatPresetsDialog(
 }
 
 @Composable
-private fun AdbConnectDialog(
+internal fun AdbConnectDialog(
     show: Boolean,
     initialEndpoint: String,
     onDismiss: () -> Unit,

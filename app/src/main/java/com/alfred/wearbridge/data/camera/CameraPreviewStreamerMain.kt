@@ -330,8 +330,8 @@ object CameraPreviewStreamerMain {
                     val snap = resolveActiveDisplay(dm)
                     val cx = snap.width / 2f
                     val cy = snap.height / 2f
-                    val spanStart = if (zoomIn) snap.width * 0.08f else snap.width * 0.24f
-                    val spanEnd = if (zoomIn) snap.width * 0.24f else snap.width * 0.08f
+                    val spanStart = if (zoomIn) snap.width * 0.06f else snap.width * 0.34f
+                    val spanEnd = if (zoomIn) snap.width * 0.34f else snap.width * 0.06f
                     val im = Class.forName("android.hardware.input.InputManagerGlobal")
                         .getMethod("getInstance")
                         .invoke(null)
@@ -395,20 +395,20 @@ object CameraPreviewStreamerMain {
                         downTime + 10L,
                         spanStart,
                     )
-                    val steps = 8
+                    val steps = 12
                     for (s in 1..steps) {
                         val frac = s / steps.toFloat()
                         val span = spanStart + (spanEnd - spanStart) * frac
-                        send(android.view.MotionEvent.ACTION_MOVE, 2, downTime + 10L + s * 16L, span)
-                        SystemClock.sleep(12L)
+                        send(android.view.MotionEvent.ACTION_MOVE, 2, downTime + 10L + s * 18L, span)
+                        SystemClock.sleep(16L)
                     }
                     send(
                         android.view.MotionEvent.ACTION_POINTER_UP or (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
                         2,
-                        downTime + 160L,
+                        downTime + 240L,
                         spanEnd,
                     )
-                    send(android.view.MotionEvent.ACTION_UP, 1, downTime + 170L, spanEnd)
+                    send(android.view.MotionEvent.ACTION_UP, 1, downTime + 250L, spanEnd)
                 }.onFailure { t ->
                     logW("pinch zoom inject failed: ${t.javaClass.simpleName}: ${t.message}")
                 }

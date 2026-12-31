@@ -2090,7 +2090,7 @@ internal fun CustomHomeLauncherDialog(
                 ToolkitCommandChip(
                     text = "Reset Stock Watch Home",
                     enabled = adbConnected,
-                    onClick = { onSetHome("com.samsung.android.wearable.launcher") },
+                    onClick = { onSetHome("stock") },
                 )
                 ToolkitCommandChip(
                     text = "Watch Home Settings",

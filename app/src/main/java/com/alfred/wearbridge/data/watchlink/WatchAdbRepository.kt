@@ -375,21 +375,31 @@ class WatchAdbRepository(
         if (!SAFE_COMPONENT_REGEX.matches(clean)) return false to "Invalid package/component name"
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         _state.update { it.copy(busy = true, statusText = "Setting watch home launcher to $clean…") }
-        val pkgName = clean.substringBefore('/')
-        val watchCmd = if (clean.contains('/')) {
-            "cmd package set-home-activity ${shellQuote(clean)} 2>&1; " +
-                "cmd role add-role-holder android.app.role.HOME ${shellQuote(pkgName)} 2>&1 || true; " +
-                "echo HOME=\$(cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null | tail -n 1)"
-        } else {
-            "COMP=\$(cmd package resolve-activity --brief -c android.intent.category.HOME ${shellQuote(pkgName)} 2>/dev/null | tail -n 1); " +
+        val watchCmd = if (clean == "stock") {
+            "TARGET=''; for p in com.samsung.android.wearable.sysui com.samsung.android.wearable.launcher; do " +
+                "if pm path \"\$p\" >/dev/null 2>&1; then TARGET=\"\$p\"; break; fi; done; " +
+                "if [ -n \"\$TARGET\" ]; then " +
+                "COMP=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME \"\$TARGET\" 2>/dev/null | tail -n 1); " +
                 "if [ -n \"\$COMP\" ] && [ \"\$COMP\" != \"No activity found\" ]; then cmd package set-home-activity \"\$COMP\" 2>&1; fi; " +
-                "cmd role add-role-holder android.app.role.HOME ${shellQuote(pkgName)} 2>&1 || true; " +
-                "echo HOME=\$(cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null | tail -n 1)"
+                "cmd role add-role-holder android.app.role.HOME \"\$TARGET\" 2>&1 || true; fi; " +
+                "echo HOME=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1)"
+        } else {
+            val pkgName = clean.substringBefore('/')
+            if (clean.contains('/')) {
+                "cmd package set-home-activity ${shellQuote(clean)} 2>&1; " +
+                    "cmd role add-role-holder android.app.role.HOME ${shellQuote(pkgName)} 2>&1 || true; " +
+                    "echo HOME=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1)"
+            } else {
+                "COMP=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME ${shellQuote(pkgName)} 2>/dev/null | tail -n 1); " +
+                    "if [ -n \"\$COMP\" ] && [ \"\$COMP\" != \"No activity found\" ]; then cmd package set-home-activity \"\$COMP\" 2>&1; fi; " +
+                    "cmd role add-role-holder android.app.role.HOME ${shellQuote(pkgName)} 2>&1 || true; " +
+                    "echo HOME=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1)"
+            }
         }
         val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 20L)
         val summary = if (res.ok) "Updated watch home launcher ($clean)" else "Failed to set watch home: ${res.text}"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text.ifBlank { summary }) }
-        return res.ok to (res.text.ifBlank { summary })
+        return res.ok to summary
     }
 
     fun dumpWatchPackages(): Pair<Boolean, String> {
@@ -466,7 +476,7 @@ class WatchAdbRepository(
         }
         val summary = warnings.firstOrNull() ?: if (watchRes.ok) "Watch4 root readiness checked" else "Watch4 root check failed"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = combined) }
-        return watchRes.ok to combined
+        return watchRes.ok to summary
     }
 
     fun patchWatchBootOnWatch(): Pair<Boolean, String> {

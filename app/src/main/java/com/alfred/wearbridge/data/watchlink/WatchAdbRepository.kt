@@ -24,6 +24,22 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
+/** Installed Magisk module metadata on the watch (`/data/adb/modules/<id>`). */
+data class WatchMagiskModule(
+    val id: String,
+    val name: String,
+    val version: String = "",
+    val enabled: Boolean = true,
+    val pendingRemove: Boolean = false,
+)
+
+/** Magisk `policies` entry on the watch (`policy`: 2 = grant, 1 = deny). */
+data class WatchMagiskSuPolicy(
+    val uid: Int,
+    val packageName: String = "",
+    val policy: Int = 2,
+)
+
 /** Live status of the phone-to-watch Wireless ADB automation channel. */
 data class WatchAdbState(
     val adbAvailable: Boolean = false,
@@ -37,6 +53,11 @@ data class WatchAdbState(
     val cscSalesCode: String = "",
     val kernelRelease: String = "",
     val watchRootActive: Boolean = false,
+    val magiskVersion: String = "",
+    val zygiskEnabled: Boolean = false,
+    val denylistEnabled: Boolean = false,
+    val magiskModules: List<WatchMagiskModule> = emptyList(),
+    val magiskSuPolicies: List<WatchMagiskSuPolicy> = emptyList(),
     val busy: Boolean = false,
     val statusText: String = "Idle (Wireless ADB optional if WatchLink is active)",
     val lastOutput: String = "",
@@ -661,6 +682,154 @@ class WatchAdbRepository(
         } finally {
             tempZip.delete()
         }
+    }
+
+    /** Query Magisk version, Zygisk/DenyList toggles, installed modules, and `su` policies from the watch. */
+    fun refreshWatchMagiskState(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Reading watch Magisk modules & su policies…") }
+        val script = buildString {
+            append("echo MAGISK_VER=\$(su -c 'magisk -v 2>/dev/null || magisk -V 2>/dev/null' 2>/dev/null || echo ''); ")
+            append("echo ZYGISK=\$(su -c \"magisk --sqlite \\\"SELECT value FROM settings WHERE key='zygisk';\\\"\" 2>/dev/null | head -n 1); ")
+            append("echo DENYLIST=\$(su -c \"magisk --sqlite \\\"SELECT value FROM settings WHERE key='denylist';\\\"\" 2>/dev/null | head -n 1); ")
+            append("su -c 'for d in /data/adb/modules/*; do [ -d \"\$d\" ] || continue; id=\$(basename \"\$d\"); ")
+            append("name=\$(grep -m1 \"^name=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
+            append("ver=\$(grep -m1 \"^version=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
+            append("en=1; [ -f \"\$d/disable\" ] && en=0; rem=0; [ -f \"\$d/remove\" ] && rem=1; ")
+            append("echo \"MOD|\$id|\${name:-\$id}|\$ver|\$en|\$rem\"; done' 2>/dev/null || true; ")
+            append("su -c 'magisk --sqlite \"SELECT uid,policy FROM policies ORDER BY uid;\"' 2>/dev/null | sed 's/^/POL|/' || true; ")
+            append("pm list packages -U 2>/dev/null | sed 's/^/PKG|/' || true")
+        }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 20L)
+        val lines = res.text.lines()
+        val magiskVer = lines.firstOrNull { it.startsWith("MAGISK_VER=") }?.substringAfter('=')?.trim().orEmpty()
+        val zygisk = lines.firstOrNull { it.startsWith("ZYGISK=") }?.substringAfter("value=")?.trim() == "1"
+        val denylist = lines.firstOrNull { it.startsWith("DENYLIST=") }?.substringAfter("value=")?.trim() == "1"
+        val uidToPkg = mutableMapOf<Int, String>()
+        lines.filter { it.startsWith("PKG|") }.forEach { line ->
+            val pkg = line.substringAfter("package:").substringBefore(' ').trim()
+            val uid = line.substringAfter("uid:", "").substringBefore(',').trim().toIntOrNull()
+            if (pkg.isNotEmpty() && uid != null && uid !in uidToPkg) uidToPkg[uid] = pkg
+        }
+        val modules = lines.filter { it.startsWith("MOD|") }.mapNotNull { line ->
+            val parts = line.split('|')
+            if (parts.size < 6) return@mapNotNull null
+            WatchMagiskModule(
+                id = parts[1].trim(),
+                name = parts[2].trim().ifEmpty { parts[1].trim() },
+                version = parts[3].trim(),
+                enabled = parts[4].trim() == "1",
+                pendingRemove = parts[5].trim() == "1",
+            )
+        }
+        val policies = lines.filter { it.startsWith("POL|") }.mapNotNull { line ->
+            val raw = line.removePrefix("POL|")
+            val uid = raw.substringAfter("uid=", "").substringBefore('|').trim().toIntOrNull() ?: return@mapNotNull null
+            val pol = raw.substringAfter("policy=", "").substringBefore('|').trim().toIntOrNull() ?: 2
+            WatchMagiskSuPolicy(
+                uid = uid,
+                packageName = uidToPkg[uid] ?: "uid:$uid",
+                policy = pol,
+            )
+        }
+        val ok = res.ok && magiskVer.isNotBlank()
+        val summary = if (ok) {
+            "Magisk $magiskVer: ${modules.size} modules, ${policies.size} su policies"
+        } else {
+            "Watch Magisk root inactive or unreadable"
+        }
+        _state.update {
+            it.copy(
+                busy = false,
+                watchRootActive = ok || it.watchRootActive,
+                magiskVersion = magiskVer,
+                zygiskEnabled = zygisk,
+                denylistEnabled = denylist,
+                magiskModules = modules,
+                magiskSuPolicies = policies,
+                statusText = summary,
+                lastOutput = res.text,
+            )
+        }
+        return ok to summary
+    }
+
+    /** Enable/disable or mark/unmark a Magisk module on the watch for removal on next reboot. */
+    fun setWatchMagiskModuleState(
+        moduleId: String,
+        enabled: Boolean? = null,
+        remove: Boolean? = null,
+    ): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        if (!moduleId.matches(Regex("[A-Za-z0-9._-]+"))) return false to "Invalid module id: $moduleId"
+        val dir = "/data/adb/modules/$moduleId"
+        val ops = buildList {
+            if (enabled != null) add(if (enabled) "rm -f \"$dir/disable\"" else "touch \"$dir/disable\"")
+            if (remove != null) add(if (remove) "touch \"$dir/remove\"" else "rm -f \"$dir/remove\"")
+        }.joinToString(" && ")
+        if (ops.isEmpty()) return true to "No change"
+        _state.update { it.copy(busy = true, statusText = "Updating Magisk module $moduleId…") }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c '\''test -d \"$dir\" && $ops'\'''", timeoutSec = 15L)
+        if (!res.ok) {
+            _state.update { it.copy(busy = false, statusText = "Failed updating $moduleId", lastOutput = res.text) }
+            return false to (res.text.ifBlank { "Failed updating $moduleId" })
+        }
+        return refreshWatchMagiskState()
+    }
+
+    /** Update a boolean Magisk `settings` entry (`zygisk` or `denylist`). */
+    fun setWatchMagiskSetting(key: String, enabled: Boolean): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        if (key != "zygisk" && key != "denylist") return false to "Unsupported Magisk setting: $key"
+        _state.update { it.copy(busy = true, statusText = "Setting Magisk $key=${if (enabled) 1 else 0}…") }
+        val v = if (enabled) 1 else 0
+        val res = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"magisk --sqlite \\\"REPLACE INTO settings(key,value) VALUES('\''$key'\'',$v);\\\"\"'",
+            timeoutSec = 15L,
+        )
+        if (!res.ok) {
+            _state.update { it.copy(busy = false, statusText = "Failed updating $key", lastOutput = res.text) }
+            return false to (res.text.ifBlank { "Failed updating $key" })
+        }
+        return refreshWatchMagiskState()
+    }
+
+    /** Set or delete a Magisk `policies` entry (`policy`: 2 = grant, 1 = deny, <0 = delete). */
+    fun setWatchMagiskSuPolicy(uid: Int, policy: Int): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Updating su policy for uid $uid…") }
+        val sql = if (policy < 0) {
+            "DELETE FROM policies WHERE uid=$uid;"
+        } else {
+            "REPLACE INTO policies(uid,policy,until,logging,notification) VALUES($uid,$policy,0,1,1);"
+        }
+        val res = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"magisk --sqlite \\\"$sql\\\"\"'",
+            timeoutSec = 15L,
+        )
+        if (!res.ok) {
+            _state.update { it.copy(busy = false, statusText = "Failed updating su policy", lastOutput = res.text) }
+            return false to (res.text.ifBlank { "Failed updating su policy" })
+        }
+        return refreshWatchMagiskState()
+    }
+
+    /** Resolve a watch package name to its UID and grant/deny `su` in Magisk's policy DB. */
+    fun grantWatchMagiskSuByPackage(packageName: String, grant: Boolean = true): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val cleanPkg = packageName.trim()
+        if (!cleanPkg.matches(Regex("[A-Za-z0-9._]+"))) return false to "Invalid package name"
+        _state.update { it.copy(busy = true, statusText = "Resolving UID for $cleanPkg…") }
+        val uidRes = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'pm list packages -U ${shellQuote(cleanPkg)} | head -n 1'",
+            timeoutSec = 10L,
+        )
+        val uid = uidRes.text.substringAfter("uid:", "").substringBefore(',').trim().toIntOrNull()
+            ?: run {
+                _state.update { it.copy(busy = false, statusText = "Package $cleanPkg not found on watch") }
+                return false to "Package $cleanPkg not found on watch"
+            }
+        return setWatchMagiskSuPolicy(uid, if (grant) 2 else 1)
     }
 
     private fun extractMagiskArmeabiTools(rootDir: File) {

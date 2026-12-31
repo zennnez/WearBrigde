@@ -146,6 +146,12 @@ sealed interface AppUiAction {
     data object RunWatchDirtyFragExploit : AppUiAction
     data object InstallWatchMagiskApk : AppUiAction
     data class InstallWatchMagiskModule(val uri: Uri) : AppUiAction
+    data object RefreshWatchMagiskState : AppUiAction
+    data class ToggleWatchMagiskModule(val moduleId: String, val enabled: Boolean) : AppUiAction
+    data class RemoveWatchMagiskModule(val moduleId: String, val remove: Boolean) : AppUiAction
+    data class SetWatchMagiskSetting(val key: String, val enabled: Boolean) : AppUiAction
+    data class SetWatchMagiskSuPolicy(val uid: Int, val policy: Int) : AppUiAction
+    data class GrantWatchMagiskSuPackage(val packageName: String, val grant: Boolean = true) : AppUiAction
     data object InspectWatchHomeLauncher : AppUiAction
     data class SetWatchHomeLauncher(val componentOrPackage: String) : AppUiAction
     data object DumpWatchPackages : AppUiAction

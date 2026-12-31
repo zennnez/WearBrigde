@@ -88,6 +88,7 @@ fun CompanionToolsSection(
     var showAdbShellDialog by remember { mutableStateOf(false) }
     var showDebloatPresetsDialog by remember { mutableStateOf(false) }
     var showCustomLauncherDialog by remember { mutableStateOf(false) }
+    var showMagiskManagerDialog by remember { mutableStateOf(false) }
     val magiskModulePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -294,6 +295,21 @@ fun CompanionToolsSection(
                         magiskModulePicker.launch(
                             arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
                         )
+                    },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Manage Magisk (Modules & su, ADB)",
+                    summary = adbHint ?: if (adb.magiskVersion.isNotBlank()) {
+                        "Magisk ${adb.magiskVersion} · ${adb.magiskModules.size} modules · ${adb.magiskSuPolicies.size} su grants"
+                    } else {
+                        "Toggle Zygisk/DenyList, enable/remove modules & manage su grants from phone"
+                    },
+                    summaryMaxLines = 2,
+                    enabled = adbReady,
+                    onClick = {
+                        onAction(AppUiAction.RefreshWatchMagiskState)
+                        showMagiskManagerDialog = true
                     },
                 )
                 CardDivider()
@@ -553,6 +569,203 @@ fun CompanionToolsSection(
             onAction(AppUiAction.RunWatchAdbCommand("am start -a android.settings.HOME_SETTINGS", asRoot = false))
         },
     )
+
+    WatchMagiskManagerDialog(
+        show = showMagiskManagerDialog,
+        adb = adb,
+        onDismiss = { showMagiskManagerDialog = false },
+        onAction = onAction,
+    )
+}
+
+@Composable
+private fun WatchMagiskManagerDialog(
+    show: Boolean,
+    adb: com.alfred.wearbridge.data.watchlink.WatchAdbState,
+    onDismiss: () -> Unit,
+    onAction: (AppUiAction) -> Unit,
+) {
+    if (!show) return
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    var pkgInput by remember { mutableStateOf("") }
+    val busy = adb.busy
+    val ready = adb.connected && !busy
+
+    WindowDialog(
+        show = true,
+        title = "Watch Magisk Manager",
+        summary = if (adb.magiskVersion.isNotBlank()) {
+            "Magisk ${adb.magiskVersion} (${adb.endpoint})"
+        } else {
+            "Tap Refresh to read modules & su policies (requires active root)"
+        },
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ActionChip(
+                    text = if (adb.zygiskEnabled) "Zygisk: ON" else "Zygisk: OFF",
+                    prominent = adb.zygiskEnabled,
+                    accentColor = if (adb.zygiskEnabled) colors.primary else colors.inkSecondary,
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.SetWatchMagiskSetting("zygisk", !adb.zygiskEnabled)) },
+                )
+                ActionChip(
+                    text = if (adb.denylistEnabled) "DenyList: ON" else "DenyList: OFF",
+                    prominent = adb.denylistEnabled,
+                    accentColor = if (adb.denylistEnabled) colors.primary else colors.inkSecondary,
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.SetWatchMagiskSetting("denylist", !adb.denylistEnabled)) },
+                )
+            }
+
+            Text(
+                text = "Modules (${adb.magiskModules.size})",
+                style = type.caption,
+                color = colors.inkSecondary,
+            )
+            if (adb.magiskModules.isEmpty()) {
+                Text(
+                    text = "No modules installed in /data/adb/modules",
+                    style = type.monoMeta,
+                    color = colors.inkSecondary,
+                )
+            } else {
+                adb.magiskModules.forEach { mod ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mod.name + if (mod.version.isNotBlank()) " (${mod.version})" else "",
+                                style = type.body,
+                                color = colors.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${mod.id} · ${if (mod.pendingRemove) "Remove on reboot" else if (mod.enabled) "Enabled" else "Disabled"}",
+                                style = type.monoMeta,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        ActionChip(
+                            text = if (mod.enabled) "Disable" else "Enable",
+                            enabled = ready,
+                            onClick = { onAction(AppUiAction.ToggleWatchMagiskModule(mod.id, !mod.enabled)) },
+                        )
+                        ActionChip(
+                            text = if (mod.pendingRemove) "Undo" else "Remove",
+                            accentColor = if (mod.pendingRemove) colors.inkSecondary else colors.danger,
+                            enabled = ready,
+                            onClick = { onAction(AppUiAction.RemoveWatchMagiskModule(mod.id, !mod.pendingRemove)) },
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Superuser Grants (${adb.magiskSuPolicies.size})",
+                style = type.caption,
+                color = colors.inkSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(WearBridgeTokens.CardShape)
+                        .background(colors.wellRest)
+                        .border(1.dp, colors.stroke, WearBridgeTokens.CardShape)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    if (pkgInput.isEmpty()) {
+                        Text(
+                            text = "com.package.name",
+                            style = type.monoMeta,
+                            color = colors.inkSecondary.copy(alpha = 0.6f),
+                            maxLines = 1,
+                        )
+                    }
+                    BasicTextField(
+                        value = pkgInput,
+                        onValueChange = { pkgInput = it },
+                        singleLine = true,
+                        textStyle = type.monoMeta.copy(color = colors.inkPrimary),
+                        cursorBrush = SolidColor(colors.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                ActionChip(
+                    text = "Grant su",
+                    prominent = true,
+                    enabled = ready && pkgInput.trim().isNotEmpty(),
+                    onClick = {
+                        onAction(AppUiAction.GrantWatchMagiskSuPackage(pkgInput.trim(), grant = true))
+                        pkgInput = ""
+                    },
+                )
+            }
+
+            adb.magiskSuPolicies.forEach { pol ->
+                val granted = pol.policy == 2
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "${pol.packageName} (${pol.uid})",
+                        style = type.monoMeta,
+                        color = colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ActionChip(
+                        text = if (granted) "Deny" else "Grant",
+                        accentColor = if (granted) colors.inkSecondary else colors.primary,
+                        enabled = ready,
+                        onClick = { onAction(AppUiAction.SetWatchMagiskSuPolicy(pol.uid, if (granted) 1 else 2)) },
+                    )
+                    ActionChip(
+                        text = "Revoke",
+                        accentColor = colors.danger,
+                        enabled = ready,
+                        onClick = { onAction(AppUiAction.SetWatchMagiskSuPolicy(pol.uid, -1)) },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                ActionChip(
+                    text = "Close",
+                    accentColor = colors.inkSecondary,
+                    onClick = onDismiss,
+                )
+                ActionChip(
+                    text = "Refresh",
+                    prominent = true,
+                    enabled = ready,
+                    onClick = { onAction(AppUiAction.RefreshWatchMagiskState) },
+                )
+            }
+        }
+    }
 }
 
 @Composable

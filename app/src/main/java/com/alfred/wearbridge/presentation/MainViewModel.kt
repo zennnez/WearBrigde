@@ -707,6 +707,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is AppUiAction.InstallWatchMagiskModule -> runWatchAdbTask {
                 watchAdbRepository.installWatchMagiskModule(action.uri)
             }
+            AppUiAction.RefreshWatchMagiskState -> runWatchAdbTask { watchAdbRepository.refreshWatchMagiskState() }
+            is AppUiAction.ToggleWatchMagiskModule -> runWatchAdbTask {
+                watchAdbRepository.setWatchMagiskModuleState(action.moduleId, enabled = action.enabled)
+            }
+            is AppUiAction.RemoveWatchMagiskModule -> runWatchAdbTask {
+                watchAdbRepository.setWatchMagiskModuleState(action.moduleId, remove = action.remove)
+            }
+            is AppUiAction.SetWatchMagiskSetting -> runWatchAdbTask {
+                watchAdbRepository.setWatchMagiskSetting(action.key, action.enabled)
+            }
+            is AppUiAction.SetWatchMagiskSuPolicy -> runWatchAdbTask {
+                watchAdbRepository.setWatchMagiskSuPolicy(action.uid, action.policy)
+            }
+            is AppUiAction.GrantWatchMagiskSuPackage -> runWatchAdbTask {
+                watchAdbRepository.grantWatchMagiskSuByPackage(action.packageName, action.grant)
+            }
             AppUiAction.InspectWatchHomeLauncher -> runWatchAdbTask { watchAdbRepository.inspectWatchHomeAndMemory() }
             is AppUiAction.SetWatchHomeLauncher -> runWatchAdbTask {
                 watchAdbRepository.setWatchHomeLauncher(action.componentOrPackage)

@@ -282,8 +282,10 @@ class CameraBridgeController internal constructor(
                 updateState { it.copy(zoomLevel = nextZoom) }
                 if (nextZoom > prevZoom) {
                     shell.exec(CMD_KEYEVENT_ZOOM_IN, timeoutSec = 5L)
+                    previewStreamer.sendZoomGesture(zoomIn = true)
                 } else if (nextZoom < prevZoom) {
                     shell.exec(CMD_KEYEVENT_ZOOM_OUT, timeoutSec = 5L)
+                    previewStreamer.sendZoomGesture(zoomIn = false)
                 }
                 broadcastStatePush(
                     targetPlugin,
@@ -297,6 +299,7 @@ class CameraBridgeController internal constructor(
                     it.copy(zoomLevel = CameraProtocolCodec.stepZoom(it.zoomLevel, increase = true))
                 }.zoomLevel
                 shell.exec(CMD_KEYEVENT_ZOOM_IN, timeoutSec = 5L)
+                previewStreamer.sendZoomGesture(zoomIn = true)
                 broadcastStatePush(
                     targetPlugin,
                     MediaBridgeContract.EVT_ON_SET_ZOOM_LEVEL,
@@ -309,6 +312,7 @@ class CameraBridgeController internal constructor(
                     it.copy(zoomLevel = CameraProtocolCodec.stepZoom(it.zoomLevel, increase = false))
                 }.zoomLevel
                 shell.exec(CMD_KEYEVENT_ZOOM_OUT, timeoutSec = 5L)
+                previewStreamer.sendZoomGesture(zoomIn = false)
                 broadcastStatePush(
                     targetPlugin,
                     MediaBridgeContract.EVT_ON_SET_ZOOM_LEVEL,

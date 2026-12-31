@@ -304,12 +304,115 @@ object CameraPreviewStreamerMain {
                                 line.equals("PING", ignoreCase = true) -> {
                                     writeReplyQuietly(sock, "OK\n")
                                 }
+                                line.equals("ZOOM_IN", ignoreCase = true) -> {
+                                    writeReplyQuietly(sock, "OK\n")
+                                    injectPinchZoomGesture(zoomIn = true)
+                                }
+                                line.equals("ZOOM_OUT", ignoreCase = true) -> {
+                                    writeReplyQuietly(sock, "OK\n")
+                                    injectPinchZoomGesture(zoomIn = false)
+                                }
                             }
                         }
                     } catch (_: Throwable) {
                     }
                 }
             }, "WearBridge-PreviewCtlSocket").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        private fun injectPinchZoomGesture(zoomIn: Boolean) {
+            Thread({
+                runCatching {
+                    val dm = displayManager ?: return@runCatching
+                    val snap = resolveActiveDisplay(dm)
+                    val cx = snap.width / 2f
+                    val cy = snap.height / 2f
+                    val spanStart = if (zoomIn) snap.width * 0.08f else snap.width * 0.24f
+                    val spanEnd = if (zoomIn) snap.width * 0.24f else snap.width * 0.08f
+                    val im = Class.forName("android.hardware.input.InputManagerGlobal")
+                        .getMethod("getInstance")
+                        .invoke(null)
+                    val injectMethod = im.javaClass.getMethod(
+                        "injectInputEvent",
+                        android.view.InputEvent::class.java,
+                        Int::class.javaPrimitiveType,
+                    )
+                    val downTime = SystemClock.uptimeMillis()
+                    val props = arrayOf(
+                        android.view.MotionEvent.PointerProperties().apply {
+                            id = 0
+                            toolType = android.view.MotionEvent.TOOL_TYPE_FINGER
+                        },
+                        android.view.MotionEvent.PointerProperties().apply {
+                            id = 1
+                            toolType = android.view.MotionEvent.TOOL_TYPE_FINGER
+                        },
+                    )
+                    fun coords(span: Float) = arrayOf(
+                        android.view.MotionEvent.PointerCoords().apply {
+                            x = cx - span
+                            y = cy
+                            pressure = 1f
+                            size = 1f
+                        },
+                        android.view.MotionEvent.PointerCoords().apply {
+                            x = cx + span
+                            y = cy
+                            pressure = 1f
+                            size = 1f
+                        },
+                    )
+                    fun send(action: Int, count: Int, eventTime: Long, span: Float) {
+                        val ev = android.view.MotionEvent.obtain(
+                            downTime,
+                            eventTime,
+                            action,
+                            count,
+                            props,
+                            coords(span),
+                            0,
+                            0,
+                            1f,
+                            1f,
+                            0,
+                            0,
+                            android.view.InputDevice.SOURCE_TOUCHSCREEN,
+                            0,
+                        )
+                        try {
+                            injectMethod.invoke(im, ev, 2)
+                        } finally {
+                            ev.recycle()
+                        }
+                    }
+                    send(android.view.MotionEvent.ACTION_DOWN, 1, downTime, spanStart)
+                    send(
+                        android.view.MotionEvent.ACTION_POINTER_DOWN or (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                        2,
+                        downTime + 10L,
+                        spanStart,
+                    )
+                    val steps = 8
+                    for (s in 1..steps) {
+                        val frac = s / steps.toFloat()
+                        val span = spanStart + (spanEnd - spanStart) * frac
+                        send(android.view.MotionEvent.ACTION_MOVE, 2, downTime + 10L + s * 16L, span)
+                        SystemClock.sleep(12L)
+                    }
+                    send(
+                        android.view.MotionEvent.ACTION_POINTER_UP or (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                        2,
+                        downTime + 160L,
+                        spanEnd,
+                    )
+                    send(android.view.MotionEvent.ACTION_UP, 1, downTime + 170L, spanEnd)
+                }.onFailure { t ->
+                    logW("pinch zoom inject failed: ${t.javaClass.simpleName}: ${t.message}")
+                }
+            }, "WearBridge-PinchZoom").apply {
                 isDaemon = true
                 start()
             }

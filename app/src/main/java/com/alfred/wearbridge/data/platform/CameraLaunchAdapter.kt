@@ -115,13 +115,14 @@ class DefaultSystemCameraAdapter(
         val action = primaryRootAction(mode, secureLockscreen)
         val facing = if (frontLens) 1 else 0
         val useFront = if (frontLens) "true" else "false"
-        val implicitCmd = "am start --activity-clear-top -a $action " +
+        val taskFlag = if (targetPackage == PackageNames.OPLUS_CAMERA) "--activity-clear-task" else "--activity-clear-top"
+        val implicitCmd = "am start $taskFlag -a $action " +
             "--ei android.intent.extras.CAMERA_FACING $facing " +
             "--ez android.intent.extra.USE_FRONT_CAMERA $useFront"
         val pkg = targetPackage
         return if (pkg != null) {
             listOf(
-                "am start --activity-clear-top -a $action -p $pkg " +
+                "am start $taskFlag -a $action -p $pkg " +
                     "--ei android.intent.extras.CAMERA_FACING $facing " +
                     "--ez android.intent.extra.USE_FRONT_CAMERA $useFront",
                 implicitCmd,
@@ -139,7 +140,12 @@ class DefaultSystemCameraAdapter(
         if (explicitPackage != null) {
             setPackage(explicitPackage)
         }
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val clearFlag = if (explicitPackage == PackageNames.OPLUS_CAMERA || targetPackage == PackageNames.OPLUS_CAMERA) {
+            Intent.FLAG_ACTIVITY_CLEAR_TASK
+        } else {
+            Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or clearFlag)
         putExtra("android.intent.extras.CAMERA_FACING", if (frontLens) 1 else 0)
         putExtra("android.intent.extra.USE_FRONT_CAMERA", frontLens)
     }

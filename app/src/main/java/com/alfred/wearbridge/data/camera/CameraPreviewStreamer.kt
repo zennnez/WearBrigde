@@ -23,6 +23,8 @@ interface CameraPreviewStreamer {
         startOrReconnect(watchBtMac)
     }
 
+    fun sendZoomGesture(zoomIn: Boolean): Boolean = false
+
     fun stop()
 }
 
@@ -65,6 +67,10 @@ class ProcessCameraPreviewStreamer(
             }
             spawnDaemonProcess(cleanMac, portraitCropCenterY)
         }
+    }
+
+    override fun sendZoomGesture(zoomIn: Boolean): Boolean {
+        return sendControlCommand(if (zoomIn) "ZOOM_IN" else "ZOOM_OUT")
     }
 
     override fun stop() {

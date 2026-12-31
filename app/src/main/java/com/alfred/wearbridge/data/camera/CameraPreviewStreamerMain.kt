@@ -1457,6 +1457,14 @@ object CameraPreviewStreamerMain {
         shellAttribution: AttributionSource,
     ): BluetoothAdapter? {
         val adapter = try {
+            val createAdapterCtx = BluetoothAdapter::class.java.getMethod(
+                "createAdapter",
+                Context::class.java,
+            )
+            createAdapterCtx.invoke(null, context) as? BluetoothAdapter
+        } catch (_: Throwable) {
+            null
+        } ?: try {
             val createAdapter = BluetoothAdapter::class.java.getMethod(
                 "createAdapter",
                 AttributionSource::class.java,
@@ -1493,15 +1501,21 @@ object CameraPreviewStreamerMain {
                 val ifaceCls = Class.forName("android.bluetooth.IBluetoothManager")
                 val ctor = BluetoothAdapter::class.java.declaredConstructors.firstOrNull { c ->
                     val p = c.parameterTypes
-                    (p.size == 2 && p[0] == ifaceCls && p[1] == AttributionSource::class.java) ||
+                    (p.size == 3 && p[0] == ifaceCls && p[1] == Context::class.java && p[2] == AttributionSource::class.java) ||
+                        (p.size == 2 && p[0] == ifaceCls && p[1] == Context::class.java) ||
+                        (p.size == 2 && p[0] == ifaceCls && p[1] == AttributionSource::class.java) ||
                         (p.size == 1 && p[0] == ifaceCls)
                 }
                 if (ctor != null) {
                     ctor.isAccessible = true
-                    if (ctor.parameterTypes.size == 2) {
-                        ctor.newInstance(mgr, shellAttribution) as? BluetoothAdapter
-                    } else {
-                        ctor.newInstance(mgr) as? BluetoothAdapter
+                    when (ctor.parameterTypes.size) {
+                        3 -> ctor.newInstance(mgr, context, shellAttribution) as? BluetoothAdapter
+                        2 -> if (ctor.parameterTypes[1] == Context::class.java) {
+                            ctor.newInstance(mgr, context) as? BluetoothAdapter
+                        } else {
+                            ctor.newInstance(mgr, shellAttribution) as? BluetoothAdapter
+                        }
+                        else -> ctor.newInstance(mgr) as? BluetoothAdapter
                     }
                 } else null
             } else null
@@ -1510,7 +1524,15 @@ object CameraPreviewStreamerMain {
             null
         } ?: BluetoothAdapter.getDefaultAdapter()
 
-        if (adapter != null) {
+        if (adapter == null) {
+            val ctors = BluetoothAdapter::class.java.declaredConstructors.joinToString { c ->
+                c.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.simpleName }
+            }
+            val methods = BluetoothAdapter::class.java.declaredMethods
+                .filter { it.name.contains("Adapter", ignoreCase = true) }
+                .joinToString { m -> "${m.name}(${m.parameterTypes.joinToString { it.simpleName }})" }
+            logW("BluetoothAdapter unavailable; ctors=[$ctors] methods=[$methods]")
+        } else {
             val attrDesc = try {
                 val field = BluetoothAdapter::class.java.getDeclaredField("mAttributionSource")
                 field.isAccessible = true

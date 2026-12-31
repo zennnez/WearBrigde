@@ -1179,8 +1179,7 @@ private fun LogPreviewBox(
 }
 
 private fun sanitizeWatchPluginText(raw: String): String {
-    return raw.replace("DirtyFrag 插件", "Watch Plugin")
-        .replace("DirtyFrag", "Watch")
+    return raw.replace("DirtyFrag", "Watch")
         .replace("Watch Watch", "Watch")
 }
 

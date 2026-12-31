@@ -252,10 +252,7 @@ fun EventTimelineCard(
 private fun EventRow(record: EventRecord) {
     val colors = WearBridgeTheme.colors
     val type = WearBridgeTheme.typography
-    val isFaultMessage = record.message.contains("异常") ||
-        record.message.contains("失败") ||
-        record.message.contains("熔断") ||
-        record.message.contains("error", ignoreCase = true) ||
+    val isFaultMessage = record.message.contains("error", ignoreCase = true) ||
         record.message.contains("fail", ignoreCase = true) ||
         record.message.contains("circuit", ignoreCase = true)
     val dotColor = when {

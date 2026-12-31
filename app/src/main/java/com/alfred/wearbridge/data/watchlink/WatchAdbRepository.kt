@@ -2,6 +2,8 @@ package com.alfred.wearbridge.data.watchlink
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.core.watchlink.WatchDebloatCatalog
 import com.alfred.wearbridge.data.shell.RootShell
@@ -11,6 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
 /** Live status of the phone-to-watch Wireless ADB automation channel. */
@@ -18,6 +23,8 @@ data class WatchAdbState(
     val adbAvailable: Boolean = false,
     val adbPath: String? = null,
     val endpoint: String = "",
+    val pairEndpoint: String = "",
+    val pairCode: String = "",
     val connected: Boolean = false,
     val watchModel: String = "",
     val firmwareDisplayId: String = "",
@@ -47,12 +54,15 @@ class WatchAdbRepository(
     context: Context? = null,
     private val shell: ShellExecutor = RootShell,
 ) {
+    private val appContext: Context? = context?.applicationContext
     private val prefs: SharedPreferences? =
-        context?.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _state = MutableStateFlow(
         WatchAdbState(
             endpoint = prefs?.getString(KEY_ENDPOINT, "").orEmpty(),
+            pairEndpoint = prefs?.getString(KEY_PAIR_ENDPOINT, "").orEmpty(),
+            pairCode = prefs?.getString(KEY_PAIR_CODE, "").orEmpty(),
         ),
     )
     val state: StateFlow<WatchAdbState> = _state.asStateFlow()
@@ -61,6 +71,24 @@ class WatchAdbRepository(
         val clean = endpoint.trim()
         prefs?.edit()?.putString(KEY_ENDPOINT, clean)?.apply()
         _state.update { it.copy(endpoint = clean) }
+    }
+
+    private fun saveConnectionDetails(endpoint: String, pairEndpoint: String, pairCode: String) {
+        val cleanEndpoint = endpoint.trim()
+        val cleanPairEndpoint = pairEndpoint.trim()
+        val cleanPairCode = pairCode.trim()
+        prefs?.edit()
+            ?.putString(KEY_ENDPOINT, cleanEndpoint)
+            ?.putString(KEY_PAIR_ENDPOINT, cleanPairEndpoint)
+            ?.putString(KEY_PAIR_CODE, cleanPairCode)
+            ?.apply()
+        _state.update {
+            it.copy(
+                endpoint = cleanEndpoint,
+                pairEndpoint = cleanPairEndpoint,
+                pairCode = cleanPairCode,
+            )
+        }
     }
 
     /** Probes for a usable `adb` binary on the phone and discovers mDNS watch endpoints. */
@@ -78,15 +106,30 @@ class WatchAdbRepository(
         }
 
         val mdns = discoverMdnsEndpoints(adbBin)
-        val currentEndpoint = _state.value.endpoint.ifBlank { mdns.firstOrNull().orEmpty() }
+        var currentEndpoint = _state.value.endpoint.ifBlank { mdns.firstOrNull().orEmpty() }
         if (currentEndpoint.isNotBlank() && _state.value.endpoint.isBlank()) {
             prefs?.edit()?.putString(KEY_ENDPOINT, currentEndpoint)?.apply()
         }
 
-        val probe = if (currentEndpoint.isNotBlank()) {
+        var probe = if (currentEndpoint.isNotBlank()) {
             probeWatchProperties(adbBin, currentEndpoint)
         } else {
             null
+        }
+        if (probe?.connected != true) {
+            val candidates = (listOf(currentEndpoint) + mdns).filter { it.isNotBlank() && SAFE_ENDPOINT_REGEX.matches(it) }.distinct()
+            for (candidate in candidates) {
+                val connRes = shell.exec("${adbBinCmd(adbBin)} connect ${shellQuote(candidate)}", timeoutSec = 8L)
+                if (connRes.ok && !connRes.text.contains("failed", ignoreCase = true) && !connRes.text.contains("cannot", ignoreCase = true)) {
+                    val candidateProbe = probeWatchProperties(adbBin, candidate)
+                    if (candidateProbe.connected) {
+                        currentEndpoint = candidate
+                        setEndpoint(candidate)
+                        probe = candidateProbe
+                        break
+                    }
+                }
+            }
         }
 
         val next = _state.value.copy(
@@ -118,25 +161,25 @@ class WatchAdbRepository(
         pairEndpoint: String = "",
         pairCode: String = "",
     ): Pair<Boolean, String> {
-        val adbBin = resolveAdbBinary() ?: return false to "No adb binary found on phone"
         val cleanConnect = connectEndpoint.trim()
+        val cleanPairEndpoint = pairEndpoint.trim()
+        val cleanPairCode = pairCode.trim()
+        saveConnectionDetails(cleanConnect, cleanPairEndpoint, cleanPairCode)
+        val adbBin = resolveAdbBinary() ?: return false to "No adb binary found on phone"
         if (cleanConnect.isBlank()) return false to "Enter watch Wireless ADB IP:PORT"
         if (!SAFE_ENDPOINT_REGEX.matches(cleanConnect)) return false to "Invalid IP:PORT format"
 
         _state.update { it.copy(busy = true, statusText = "Connecting to $cleanConnect…") }
         val cmds = mutableListOf<String>()
-        val cleanPairEndpoint = pairEndpoint.trim()
-        val cleanPairCode = pairCode.trim()
         if (cleanPairEndpoint.isNotBlank() && cleanPairCode.isNotBlank()) {
             if (!SAFE_ENDPOINT_REGEX.matches(cleanPairEndpoint) || !SAFE_CODE_REGEX.matches(cleanPairCode)) {
                 _state.update { it.copy(busy = false, statusText = "Invalid pairing IP:PORT or code") }
                 return false to "Invalid pairing IP:PORT or code"
             }
-            cmds += "${shellQuote(adbBin)} pair ${shellQuote(cleanPairEndpoint)} ${shellQuote(cleanPairCode)}"
+            cmds += "${adbBinCmd(adbBin)} pair ${shellQuote(cleanPairEndpoint)} ${shellQuote(cleanPairCode)}"
         }
-        cmds += "${shellQuote(adbBin)} connect ${shellQuote(cleanConnect)}"
+        cmds += "${adbBinCmd(adbBin)} connect ${shellQuote(cleanConnect)}"
         val res = shell.exec(*cmds.toTypedArray(), timeoutSec = 25L)
-        setEndpoint(cleanConnect)
         val probe = probeWatchProperties(adbBin, cleanConnect)
         val ok = res.ok && probe.connected
         val status = if (ok) {
@@ -174,7 +217,7 @@ class WatchAdbRepository(
             val cmd = if (restore) "pm enable ${pkg.packageName}" else "pm disable-user --user 0 ${pkg.packageName}"
             "echo '>>> ${pkg.packageName}'; $cmd 2>&1"
         }
-        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 30L)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 30L)
         val summary = if (res.ok) {
             "${if (restore) "Restored" else "Froze"} ${preset.packages.size} packages (${preset.title})"
         } else {
@@ -202,7 +245,7 @@ class WatchAdbRepository(
             append("am start -a android.intent.action.VIEW -d 'market://details?id=${PackageNames.GOOGLE_WALLET}' 2>/dev/null || true; ")
             append("fi")
         }
-        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 25L)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 25L)
         val summary = if (res.ok) "Watch NFC enabled & Google Wallet configured" else "Watch Wallet setup failed: ${res.text}"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to summary
@@ -233,7 +276,7 @@ class WatchAdbRepository(
             append("echo HP_DEV_GLOBAL=\$(settings get global health_platform_developer_mode); ")
             append("echo 'Health Platform dev mode, ADB keeper, Doze whitelist & sensor permissions applied'")
         }
-        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 30L)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 30L)
         val summary = if (res.ok) "Watch ADB keeper, Health Platform Dev Mode & sensor permissions applied" else "Watch dev setup failed: ${res.text}"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to summary
@@ -246,7 +289,7 @@ class WatchAdbRepository(
         } else {
             "pm enable ${PackageNames.SHM}"
         }
-        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 15L)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 15L)
         val summary = if (res.ok) {
             if (disableForLibreWrist) "Disabled stock watch SHM (LibreWrist ready)" else "Re-enabled stock watch SHM"
         } else {
@@ -261,7 +304,7 @@ class WatchAdbRepository(
         val value = if (enable) "1" else "0"
         val svc = if (enable) "enable" else "disable"
         val res = shell.exec(
-            "${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote("cmd connectivity airplane-mode $svc 2>/dev/null || settings put global airplane_mode_on $value")}",
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote("cmd connectivity airplane-mode $svc 2>/dev/null || settings put global airplane_mode_on $value")}",
             timeoutSec = 10L,
         )
         return res.ok
@@ -273,7 +316,7 @@ class WatchAdbRepository(
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         _state.update { it.copy(busy = true, statusText = "Running watch shell command…") }
         val effectiveCmd = if (asRoot) "su -c ${shellQuote(clean)}" else clean
-        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(effectiveCmd)}", timeoutSec = 30L)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(effectiveCmd)}", timeoutSec = 30L)
         val summary = if (res.ok) "Command completed on $serial" else "Command failed (exit=${res.code})"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
@@ -282,7 +325,7 @@ class WatchAdbRepository(
     fun rebootWatch(): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         _state.update { it.copy(busy = true, statusText = "Rebooting $serial…") }
-        val res = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} reboot", timeoutSec = 15L)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} reboot", timeoutSec = 15L)
         val summary = if (res.ok) "Rebooting watch ($serial)…" else "Watch reboot failed: ${res.text}"
         _state.update {
             it.copy(
@@ -309,7 +352,7 @@ class WatchAdbRepository(
             append("echo ADB_WIFI=\$(settings get global adb_wifi_enabled); ")
             append("echo MAGISK_SU=\$(su -v 2>/dev/null || echo none)")
         }
-        val watchRes = shell.exec("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 15L)
+        val watchRes = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 15L)
         val localRes = shell.exec(
             "mkdir -p ${shellQuote(WATCH_ROOT_DIR)} && ls -la ${shellQuote(WATCH_ROOT_DIR)} 2>/dev/null || true; " +
                 "if [ -f ${shellQuote("$WATCH_ROOT_DIR/boot.img")} ]; then echo BOOT_SHA256=\$(sha256sum ${shellQuote("$WATCH_ROOT_DIR/boot.img")} | cut -d' ' -f1); fi",
@@ -372,16 +415,16 @@ class WatchAdbRepository(
             return false to msg
         }
         val cmds = buildString {
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'rm -rf /data/local/tmp/magisk-patch && mkdir -p /data/local/tmp/magisk-patch' && ")
-            append("if [ -d ${shellQuote("$WATCH_ROOT_DIR/magisk-patch")} ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/.")} /data/local/tmp/magisk-patch/; fi && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'rm -rf /data/local/tmp/magisk-patch && mkdir -p /data/local/tmp/magisk-patch' && ")
+            append("if [ -d ${shellQuote("$WATCH_ROOT_DIR/magisk-patch")} ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-patch/.")} /data/local/tmp/magisk-patch/; fi && ")
             append("for f in boot_patch.sh util_functions.sh magiskboot magiskinit magisk32 stub.apk boot.img boot.img.lz4; do ")
-            append("if [ -f ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" /data/local/tmp/magisk-patch/\"\$f\"; fi; ")
+            append("if [ -f ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" /data/local/tmp/magisk-patch/\"\$f\"; fi; ")
             append("done && ")
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'cd /data/local/tmp/magisk-patch && chmod 0755 * 2>/dev/null || true; ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'cd /data/local/tmp/magisk-patch && chmod 0755 * 2>/dev/null || true; ")
             append("if [ ! -s boot.img ] && [ -s boot.img.lz4 ]; then ./magiskboot decompress boot.img.lz4 boot.img; fi && ")
             append("echo WATCH_BOOT_SHA256=\$(sha256sum boot.img | cut -d\" \" -f1) && ")
             append("BOOTMODE=false sh boot_patch.sh boot.img && test -s new-boot.img' && ")
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} pull /data/local/tmp/magisk-patch/new-boot.img ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} pull /data/local/tmp/magisk-patch/new-boot.img ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} && ")
             append("cp -f ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")} && ")
             append("test -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")}")
         }
@@ -396,7 +439,7 @@ class WatchAdbRepository(
         _state.update { it.copy(busy = true, statusText = "Verifying Watch4 model, JZG3 build & bootloader before DirtyFrag…") }
         val probe = probeWatchProperties(adbBin, serial)
         val preRes = shell.exec(
-            "${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'echo LOCKED=\$(getprop ro.boot.flash.locked); echo LOAD=\$(cat /proc/loadavg 2>/dev/null)'",
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'echo LOCKED=\$(getprop ro.boot.flash.locked); echo LOAD=\$(cat /proc/loadavg 2>/dev/null)'",
             timeoutSec = 8L,
         ).text
         val lockCheck = preRes.lines().firstOrNull { it.startsWith("LOCKED=") }?.substringAfter('=').orEmpty().trim()
@@ -434,12 +477,12 @@ class WatchAdbRepository(
             append("if [ -d ${shellQuote(modelDir)} ]; then SRC_DIR=${shellQuote(modelDir)}; fi; ")
             append("if [ -f \"\$SRC_DIR/dfroot_bootstrap\" ]; then sed -i 's/\\r\$//' \"\$SRC_DIR/dfroot_bootstrap\"; fi; ")
             append("for f in dirtyfrag_exploit dirtyfrag.ko splicehelper classes.dex dfroot_bootstrap; do ")
-            append("if [ -f \"\$SRC_DIR/\$f\" ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push \"\$SRC_DIR/\$f\" /data/local/tmp/\"\$f\"; ")
-            append("elif [ -f ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" /data/local/tmp/\"\$f\"; fi; ")
+            append("if [ -f \"\$SRC_DIR/\$f\" ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push \"\$SRC_DIR/\$f\" /data/local/tmp/\"\$f\"; ")
+            append("elif [ -f ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR")}/\"\$f\" /data/local/tmp/\"\$f\"; fi; ")
             append("done && ")
-            append("if [ -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ]; then ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} /data/local/tmp/magisk-boot.img; ")
-            append("else ${shellQuote(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")} /data/local/tmp/magisk-boot.img; fi && ")
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'chmod 0755 /data/local/tmp/dirtyfrag_exploit /data/local/tmp/splicehelper /data/local/tmp/dfroot_bootstrap 2>/dev/null || true; ")
+            append("if [ -s ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} ]; then ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/magisk-boot.img")} /data/local/tmp/magisk-boot.img; ")
+            append("else ${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote("$WATCH_ROOT_DIR/new-boot.img")} /data/local/tmp/magisk-boot.img; fi && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'chmod 0755 /data/local/tmp/dirtyfrag_exploit /data/local/tmp/splicehelper /data/local/tmp/dfroot_bootstrap 2>/dev/null || true; ")
             append("rm -f /data/local/tmp/df_setup.log; ")
             append("CLASSPATH=/data/local/tmp/classes.dex app_process /data/local/tmp DirtyFragSetup >/data/local/tmp/df_setup.log 2>&1 & ")
             append("SETUP_PID=\$!; sleep 3; /data/local/tmp/dirtyfrag_exploit; EX_CODE=\$?; ")
@@ -468,12 +511,12 @@ class WatchAdbRepository(
             return false to msg
         }
         val cmds = buildString {
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote(apkPath)}; ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote(apkPath)}; ")
             append("if [ -f ${shellQuote("$WATCH_ROOT_DIR/gw4-adb-keeper.apk")} ]; then ")
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote("$WATCH_ROOT_DIR/gw4-adb-keeper.apk")} && ")
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'pm grant com.gw4root.adbkeeper android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true'; ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote("$WATCH_ROOT_DIR/gw4-adb-keeper.apk")} && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'pm grant com.gw4root.adbkeeper android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true'; ")
             append("fi; ")
-            append("${shellQuote(adbBin)} -s ${shellQuote(serial)} shell 'echo MAGISK_SU=\$(su -c id 2>/dev/null || echo inactive); ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'echo MAGISK_SU=\$(su -c id 2>/dev/null || echo inactive); ")
             append("if su -c id >/dev/null 2>&1; then ")
             append("rm -rf /data/local/tmp/magisk-patch /data/local/tmp/dirtyfrag* /data/local/tmp/dfroot_bootstrap /data/local/tmp/df_setup.log /data/local/tmp/classes.dex /data/local/tmp/splicehelper /data/local/tmp/magisk-boot.img 2>/dev/null || true; ")
             append("pm clear com.topjohnwu.magisk 2>/dev/null || true; ")
@@ -525,7 +568,7 @@ class WatchAdbRepository(
         val saved = _state.value.endpoint.trim()
 
         // 1. Check already-connected network ADB devices first (ports change on Wear OS reboot).
-        val devRes = shell.exec("${shellQuote(adbBin)} devices 2>/dev/null || true", timeoutSec = 5L)
+        val devRes = shell.exec("${adbBinCmd(adbBin)} devices 2>/dev/null || true", timeoutSec = 5L)
         val onlineNet = devRes.text.lines()
             .mapNotNull { line ->
                 val parts = line.trim().split(Regex("\\s+"))
@@ -542,14 +585,14 @@ class WatchAdbRepository(
 
         // 2. Try saved endpoint, then fall back to live mDNS service discovery.
         if (saved.isNotBlank() && SAFE_ENDPOINT_REGEX.matches(saved)) {
-            val connRes = shell.exec("${shellQuote(adbBin)} connect ${shellQuote(saved)}", timeoutSec = 8L)
+            val connRes = shell.exec("${adbBinCmd(adbBin)} connect ${shellQuote(saved)}", timeoutSec = 8L)
             if (connRes.ok && !connRes.text.contains("failed", ignoreCase = true) && !connRes.text.contains("cannot", ignoreCase = true)) {
                 return adbBin to saved
             }
         }
         val mdns = discoverMdnsEndpoints(adbBin)
         for (candidate in mdns) {
-            val connRes = shell.exec("${shellQuote(adbBin)} connect ${shellQuote(candidate)}", timeoutSec = 8L)
+            val connRes = shell.exec("${adbBinCmd(adbBin)} connect ${shellQuote(candidate)}", timeoutSec = 8L)
             if (connRes.ok && !connRes.text.contains("failed", ignoreCase = true) && !connRes.text.contains("cannot", ignoreCase = true)) {
                 setEndpoint(candidate)
                 return adbBin to candidate
@@ -562,19 +605,69 @@ class WatchAdbRepository(
         val probeCmd = buildString {
             append("for p in \$(command -v adb 2>/dev/null) ")
             append(CANDIDATE_ADB_PATHS.joinToString(" "))
-            append("; do if [ -x \"\$p\" ]; then echo \"\$p\"; exit 0; fi; done; exit 1")
+            append("; do if [ -x \"\$p\" ] && HOME=/data/local/tmp \"\$p\" version >/dev/null 2>&1; then echo \"\$p\"; exit 0; fi; done; exit 1")
         }
         val res = shell.exec(probeCmd, timeoutSec = 5L)
         return if (res.ok) res.text.lines().firstOrNull()?.trim()?.takeIf { it.isNotBlank() } else null
     }
 
     private fun discoverMdnsEndpoints(adbBin: String): List<String> {
-        val res = shell.exec("${shellQuote(adbBin)} mdns services 2>/dev/null || true", timeoutSec = 8L)
-        if (!res.ok) return emptyList()
-        return MDNS_ENDPOINT_REGEX.findAll(res.text)
-            .map { it.value }
-            .distinct()
-            .toList()
+        val discovered = linkedSetOf<String>()
+        discovered += discoverMdnsViaNsd()
+        val res = shell.exec("${adbBinCmd(adbBin)} mdns services 2>/dev/null || true", timeoutSec = 8L)
+        if (res.ok) {
+            MDNS_ENDPOINT_REGEX.findAll(res.text).forEach { discovered += it.value }
+        }
+        return discovered.toList()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun discoverMdnsViaNsd(): List<String> {
+        val ctx = appContext ?: return emptyList()
+        val nsd = runCatching { ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager }.getOrNull()
+            ?: return emptyList()
+        val found = Collections.synchronizedSet(linkedSetOf<String>())
+        val latch = CountDownLatch(1)
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String?) {}
+            override fun onDiscoveryStopped(serviceType: String?) {
+                latch.countDown()
+            }
+            override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
+                latch.countDown()
+            }
+            override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {
+                latch.countDown()
+            }
+            override fun onServiceLost(serviceInfo: NsdServiceInfo?) {}
+            override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
+                if (serviceInfo == null) return
+                runCatching {
+                    nsd.resolveService(
+                        serviceInfo,
+                        object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(info: NsdServiceInfo?, errorCode: Int) {}
+                            override fun onServiceResolved(info: NsdServiceInfo?) {
+                                val host = info?.host?.hostAddress?.trim().orEmpty()
+                                val port = info?.port ?: 0
+                                if (host.isNotBlank() && port in 1..65535 && !host.contains(':')) {
+                                    found += "$host:$port"
+                                    latch.countDown()
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        val started = runCatching {
+            nsd.discoverServices("_adb-tls-connect._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+            true
+        }.getOrDefault(false)
+        if (!started) return emptyList()
+        runCatching { latch.await(1800L, TimeUnit.MILLISECONDS) }
+        runCatching { nsd.stopServiceDiscovery(listener) }
+        return found.toList()
     }
 
     private data class WatchProbeResult(
@@ -587,7 +680,7 @@ class WatchAdbRepository(
     )
 
     private fun probeWatchProperties(adbBin: String, endpoint: String): WatchProbeResult {
-        val cmd = "${shellQuote(adbBin)} -s ${shellQuote(endpoint)} shell " +
+        val cmd = "${adbBinCmd(adbBin)} -s ${shellQuote(endpoint)} shell " +
             shellQuote(
                 "echo MODEL=\$(getprop ro.product.model); " +
                     "echo DISPLAY=\$(getprop ro.build.display.id); " +
@@ -619,6 +712,8 @@ class WatchAdbRepository(
     companion object {
         private const val PREFS_NAME = "watch_adb"
         private const val KEY_ENDPOINT = "last_endpoint"
+        private const val KEY_PAIR_ENDPOINT = "last_pair_endpoint"
+        private const val KEY_PAIR_CODE = "last_pair_code"
         private const val WATCH_ROOT_DIR = "/sdcard/WearBridge/watch_root"
         private val SAFE_ENDPOINT_REGEX = Regex("^[a-zA-Z0-9._-]+:[0-9]{1,5}$")
         private val SAFE_CODE_REGEX = Regex("^[0-9]{4,8}$")
@@ -626,11 +721,17 @@ class WatchAdbRepository(
         private val CANDIDATE_ADB_PATHS = listOf(
             "/data/local/tmp/adb",
             "/data/adb/adb",
+            "/data/user/0/com.agy/files/usr/bin/adb",
+            "/data/data/com.agy/files/usr/bin/adb",
+            "/data/user/0/com.termux/files/usr/bin/adb",
             "/data/data/com.termux/files/usr/bin/adb",
             "/system/bin/adb",
             "/system/xbin/adb",
             "/vendor/bin/adb",
         )
+
+        private fun adbBinCmd(adbBin: String): String =
+            "env HOME=/data/local/tmp ADB_MDNS_OPENSCREEN=0 ${shellQuote(adbBin)}"
 
         private fun shellQuote(value: String): String =
             "'" + value.replace("'", "'\"'\"'") + "'"

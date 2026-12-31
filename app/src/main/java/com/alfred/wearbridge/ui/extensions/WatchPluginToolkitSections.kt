@@ -968,9 +968,14 @@ fun WatchPluginToolkitSections(
         canSendWatchLink = canSend,
         adbConnected = state.watchAdb.connected && !state.watchAdb.busy,
         onDismiss = { showDebloatPresetsDialog = false },
-        onRunPackageAction = { action, pkg ->
+        onRunPackageAction = { action, pkg, preferAdb ->
             showDebloatPresetsDialog = false
-            dispatch(WatchPluginCommand.PACKAGE_MANAGE, argsObj("action" to action, "pkg" to pkg))
+            if (preferAdb) {
+                val cmd = if (action == "enable") "pm enable $pkg" else "pm disable-user --user 0 $pkg"
+                onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = false))
+            } else {
+                dispatch(WatchPluginCommand.PACKAGE_MANAGE, argsObj("action" to action, "pkg" to pkg))
+            }
         },
         onRunBatchPreset = { presetId, restore, preferAdb ->
             showDebloatPresetsDialog = false
@@ -981,6 +986,8 @@ fun WatchPluginToolkitSections(
     AdbConnectDialog(
         show = showAdbConnectDialog,
         initialEndpoint = state.watchAdb.endpoint,
+        initialPairEndpoint = state.watchAdb.pairEndpoint,
+        initialPairCode = state.watchAdb.pairCode,
         onDismiss = { showAdbConnectDialog = false },
         onConnect = { ep, pairEp, pairCode ->
             showAdbConnectDialog = false
@@ -1717,7 +1724,7 @@ internal fun DebloatPresetsDialog(
     canSendWatchLink: Boolean,
     adbConnected: Boolean,
     onDismiss: () -> Unit,
-    onRunPackageAction: (action: String, pkg: String) -> Unit,
+    onRunPackageAction: (action: String, pkg: String, preferAdb: Boolean) -> Unit,
     onRunBatchPreset: (presetId: String, restore: Boolean, preferAdb: Boolean) -> Unit,
 ) {
     val colors = WearBridgeTheme.colors
@@ -1814,8 +1821,8 @@ internal fun DebloatPresetsDialog(
                 for (pkg in preset.packages) {
                     ToolkitCommandChip(
                         text = "Freeze ${pkg.label}",
-                        enabled = canSendWatchLink,
-                        onClick = { onRunPackageAction("disable", pkg.packageName) },
+                        enabled = canRunBatch,
+                        onClick = { onRunPackageAction("disable", pkg.packageName, preferAdb) },
                     )
                 }
             }
@@ -1878,14 +1885,16 @@ internal fun DebloatPresetsDialog(
 internal fun AdbConnectDialog(
     show: Boolean,
     initialEndpoint: String,
+    initialPairEndpoint: String = "",
+    initialPairCode: String = "",
     onDismiss: () -> Unit,
     onConnect: (endpoint: String, pairEndpoint: String, pairCode: String) -> Unit,
 ) {
     val colors = WearBridgeTheme.colors
     val type = WearBridgeTheme.typography
     var endpoint by remember(show, initialEndpoint) { mutableStateOf(initialEndpoint) }
-    var pairEndpoint by remember(show) { mutableStateOf("") }
-    var pairCode by remember(show) { mutableStateOf("") }
+    var pairEndpoint by remember(show, initialPairEndpoint) { mutableStateOf(initialPairEndpoint) }
+    var pairCode by remember(show, initialPairCode) { mutableStateOf(initialPairCode) }
     val valid = endpoint.trim().isNotEmpty()
 
     WindowDialog(

@@ -455,6 +455,8 @@ fun CompanionToolsSection(
     AdbConnectDialog(
         show = showAdbConnectDialog,
         initialEndpoint = adb.endpoint,
+        initialPairEndpoint = adb.pairEndpoint,
+        initialPairCode = adb.pairCode,
         onDismiss = { showAdbConnectDialog = false },
         onConnect = { ep, pairEp, pairCode ->
             showAdbConnectDialog = false
@@ -477,17 +479,22 @@ fun CompanionToolsSection(
         canSendWatchLink = canWatchLink,
         adbConnected = adbReady,
         onDismiss = { showDebloatPresetsDialog = false },
-        onRunPackageAction = { action, pkg ->
+        onRunPackageAction = { action, pkg, preferAdb ->
             showDebloatPresetsDialog = false
-            val args = buildString(96) {
-                append('{')
-                PureJson.appendKey(this, "action", first = true)
-                PureJson.appendString(this, action)
-                PureJson.appendKey(this, "pkg", first = false)
-                PureJson.appendString(this, pkg)
-                append('}')
+            if (preferAdb) {
+                val cmd = if (action == "enable") "pm enable $pkg" else "pm disable-user --user 0 $pkg"
+                onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = false))
+            } else {
+                val args = buildString(96) {
+                    append('{')
+                    PureJson.appendKey(this, "action", first = true)
+                    PureJson.appendString(this, action)
+                    PureJson.appendKey(this, "pkg", first = false)
+                    PureJson.appendString(this, pkg)
+                    append('}')
+                }
+                onAction(AppUiAction.RunWatchPluginCommand(WatchPluginCommand.PACKAGE_MANAGE, args))
             }
-            onAction(AppUiAction.RunWatchPluginCommand(WatchPluginCommand.PACKAGE_MANAGE, args))
         },
         onRunBatchPreset = { presetId, restore, preferAdb ->
             showDebloatPresetsDialog = false

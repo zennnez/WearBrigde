@@ -207,19 +207,27 @@ class WatchAdbRepository(
 
     fun runDebloatPreset(preset: WatchDebloatCatalog.DebloatPreset, restore: Boolean): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val targetPackages = if (restore) {
+            preset.packages
+        } else {
+            preset.packages.filterNot { it.packageName in WatchDebloatCatalog.PROTECTED_PACKAGES }
+        }
+        if (targetPackages.isEmpty()) {
+            return false to "No eligible packages in ${preset.title}"
+        }
         _state.update {
             it.copy(
                 busy = true,
-                statusText = "${if (restore) "Restoring" else "Freezing"} ${preset.packages.size} packages on $serial…",
+                statusText = "${if (restore) "Restoring" else "Freezing"} ${targetPackages.size} packages on $serial…",
             )
         }
-        val script = preset.packages.joinToString("; ") { pkg ->
+        val script = targetPackages.joinToString("; ") { pkg ->
             val cmd = if (restore) "pm enable ${pkg.packageName}" else "pm disable-user --user 0 ${pkg.packageName}"
             "echo '>>> ${pkg.packageName}'; $cmd 2>&1"
         }
         val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 30L)
         val summary = if (res.ok) {
-            "${if (restore) "Restored" else "Froze"} ${preset.packages.size} packages (${preset.title})"
+            "${if (restore) "Restored" else "Froze"} ${targetPackages.size} packages (${preset.title})"
         } else {
             "ADB preset failed: ${res.text}"
         }
@@ -320,6 +328,55 @@ class WatchAdbRepository(
         val summary = if (res.ok) "Command completed on $serial" else "Command failed (exit=${res.code})"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
+    }
+
+    fun inspectWatchHomeAndMemory(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Inspecting watch home launcher & RAM…") }
+        val watchCmd = buildString {
+            append("echo HOME=\$(cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null | tail -n 1); ")
+            append("echo LAUNCHERS=; cmd package query-activities --brief -c android.intent.category.HOME 2>/dev/null || true; ")
+            append("echo RAM=; dumpsys meminfo 2>/dev/null | grep -E 'Free RAM|Used RAM|Total RAM' | head -n 5; ")
+            append("echo DISABLED_COUNT=\$(pm list packages -d 2>/dev/null | wc -l)")
+        }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 20L)
+        val summary = if (res.ok) "Inspected watch home & RAM on $serial" else "Inspection failed: ${res.text}"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text.ifBlank { summary }) }
+        return res.ok to (res.text.ifBlank { summary })
+    }
+
+    fun setWatchHomeLauncher(componentOrPackage: String): Pair<Boolean, String> {
+        val clean = componentOrPackage.trim()
+        if (clean.isBlank()) return false to "Enter a launcher package or component"
+        if (!SAFE_COMPONENT_REGEX.matches(clean)) return false to "Invalid package/component name"
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Setting watch home launcher to $clean…") }
+        val pkgName = clean.substringBefore('/')
+        val watchCmd = if (clean.contains('/')) {
+            "cmd package set-home-activity ${shellQuote(clean)} 2>&1; " +
+                "cmd role add-role-holder android.app.role.HOME ${shellQuote(pkgName)} 2>&1 || true; " +
+                "echo HOME=\$(cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null | tail -n 1)"
+        } else {
+            "COMP=\$(cmd package resolve-activity --brief -c android.intent.category.HOME ${shellQuote(pkgName)} 2>/dev/null | tail -n 1); " +
+                "if [ -n \"\$COMP\" ] && [ \"\$COMP\" != \"No activity found\" ]; then cmd package set-home-activity \"\$COMP\" 2>&1; fi; " +
+                "cmd role add-role-holder android.app.role.HOME ${shellQuote(pkgName)} 2>&1 || true; " +
+                "echo HOME=\$(cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null | tail -n 1)"
+        }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 20L)
+        val summary = if (res.ok) "Updated watch home launcher ($clean)" else "Failed to set watch home: ${res.text}"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text.ifBlank { summary }) }
+        return res.ok to (res.text.ifBlank { summary })
+    }
+
+    fun dumpWatchPackages(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Dumping installed & disabled watch packages…") }
+        val watchCmd = "echo ===ENABLED===; pm list packages -e --user 0 2>/dev/null | sort; echo ===DISABLED===; pm list packages -d 2>/dev/null | sort"
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 20L)
+        val count = res.text.lines().count { it.startsWith("package:") }
+        val summary = if (res.ok) "Dumped $count watch packages" else "Package dump failed: ${res.text}"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text.ifBlank { summary }) }
+        return res.ok to summary
     }
 
     fun rebootWatch(): Pair<Boolean, String> {
@@ -717,6 +774,7 @@ class WatchAdbRepository(
         private const val WATCH_ROOT_DIR = "/sdcard/WearBridge/watch_root"
         private val SAFE_ENDPOINT_REGEX = Regex("^[a-zA-Z0-9._-]+:[0-9]{1,5}$")
         private val SAFE_CODE_REGEX = Regex("^[0-9]{4,8}$")
+        private val SAFE_COMPONENT_REGEX = Regex("^[a-zA-Z0-9._]+(?:/[a-zA-Z0-9._$]+)?$")
         private val MDNS_ENDPOINT_REGEX = Regex("\\b\\d{1,3}(?:\\.\\d{1,3}){3}:\\d{2,5}\\b")
         private val CANDIDATE_ADB_PATHS = listOf(
             "/data/local/tmp/adb",

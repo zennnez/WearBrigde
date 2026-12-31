@@ -167,7 +167,7 @@ class SyncConfigTest {
         val stream = javaClass.classLoader!!.getResourceAsStream("META-INF/xposed/scope.list")
         val declared = stream!!.bufferedReader().readLines()
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && it != PackageNames.MODULE }
         assertEquals(PackageNames.ALL_HOOK_SCOPES, declared)
     }
 

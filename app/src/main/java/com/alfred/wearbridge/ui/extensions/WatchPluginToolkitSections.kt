@@ -96,6 +96,7 @@ fun WatchPluginToolkitSections(
     var showDebloatPresetsDialog by remember { mutableStateOf(false) }
     var showAdbConnectDialog by remember { mutableStateOf(false) }
     var showAdbShellDialog by remember { mutableStateOf(false) }
+    var showCustomLauncherDialog by remember { mutableStateOf(false) }
 
     val silentApkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -914,6 +915,11 @@ fun WatchPluginToolkitSections(
                     onClick = { onAction(AppUiAction.InstallWatchMagiskApk) },
                 )
                 ToolkitCommandChip(
+                    text = "Custom Home Launcher",
+                    enabled = adb.connected && !adb.busy,
+                    onClick = { showCustomLauncherDialog = true },
+                )
+                ToolkitCommandChip(
                     text = "Reboot Watch",
                     enabled = adb.connected && !adb.busy,
                     onClick = { onAction(AppUiAction.RebootWatchAdb) },
@@ -1002,6 +1008,28 @@ fun WatchPluginToolkitSections(
         onRun = { cmd, asRoot ->
             showAdbShellDialog = false
             onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = asRoot))
+        },
+    )
+
+    CustomHomeLauncherDialog(
+        show = showCustomLauncherDialog,
+        adbConnected = state.watchAdb.connected && !state.watchAdb.busy,
+        onDismiss = { showCustomLauncherDialog = false },
+        onInspectHome = {
+            showCustomLauncherDialog = false
+            onAction(AppUiAction.InspectWatchHomeLauncher)
+        },
+        onSetHome = { target ->
+            showCustomLauncherDialog = false
+            onAction(AppUiAction.SetWatchHomeLauncher(target))
+        },
+        onDumpPackages = {
+            showCustomLauncherDialog = false
+            onAction(AppUiAction.DumpWatchPackages)
+        },
+        onOpenHomeSettings = {
+            showCustomLauncherDialog = false
+            onAction(AppUiAction.RunWatchAdbCommand("am start -a android.settings.HOME_SETTINGS", asRoot = false))
         },
     )
 
@@ -2019,6 +2047,85 @@ internal fun AdbShellDialog(
                     text = "Execute",
                     enabled = valid,
                     onClick = { onRun(command.trim(), asRoot) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CustomHomeLauncherDialog(
+    show: Boolean,
+    adbConnected: Boolean,
+    onDismiss: () -> Unit,
+    onInspectHome: () -> Unit,
+    onSetHome: (String) -> Unit,
+    onDumpPackages: () -> Unit,
+    onOpenHomeSettings: () -> Unit,
+) {
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    var launcherPkg by remember(show) { mutableStateOf("") }
+    val valid = launcherPkg.trim().isNotEmpty() && adbConnected
+
+    WindowDialog(
+        show = show,
+        title = "Custom Watch Home Screen",
+        summary = "Inspect active Wear OS home launcher & RAM, switch to a custom launcher (e.g. Flattery, Forigon, com.siddh.watchhome), reset to Samsung One UI Watch Home, or dump watch packages.",
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ToolkitCommandChip(
+                    text = "Inspect Home & RAM",
+                    enabled = adbConnected,
+                    onClick = onInspectHome,
+                )
+                ToolkitCommandChip(
+                    text = "Reset Stock Watch Home",
+                    enabled = adbConnected,
+                    onClick = { onSetHome("com.samsung.android.wearable.launcher") },
+                )
+                ToolkitCommandChip(
+                    text = "Watch Home Settings",
+                    enabled = adbConnected,
+                    onClick = onOpenHomeSettings,
+                )
+                ToolkitCommandChip(
+                    text = "Dump Watch Packages",
+                    enabled = adbConnected,
+                    onClick = onDumpPackages,
+                )
+            }
+            ToolkitInputField(
+                value = launcherPkg,
+                onValueChange = { launcherPkg = it },
+                placeholder = "Custom launcher pkg or component (e.g. com.siddh.watchhome)",
+            )
+            Text(
+                text = "Uses `cmd package set-home-activity` & `cmd role add-role-holder` over Wireless ADB. Protected system packages (GMS, SystemUI, IME, Wearable) are never disabled.",
+                style = type.caption,
+                color = colors.inkSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = "Set Home",
+                    enabled = valid,
+                    onClick = { onSetHome(launcherPkg.trim()) },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                 )

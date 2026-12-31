@@ -145,6 +145,9 @@ sealed interface AppUiAction {
     data object PatchWatchBootOnWatch : AppUiAction
     data object RunWatchDirtyFragExploit : AppUiAction
     data object InstallWatchMagiskApk : AppUiAction
+    data object InspectWatchHomeLauncher : AppUiAction
+    data class SetWatchHomeLauncher(val componentOrPackage: String) : AppUiAction
+    data object DumpWatchPackages : AppUiAction
     data object RebootWatchAdb : AppUiAction
 
     data object ClearEventLogs : AppUiAction

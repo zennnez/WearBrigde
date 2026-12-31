@@ -85,6 +85,7 @@ fun CompanionToolsSection(
     var showAdbConnectDialog by remember { mutableStateOf(false) }
     var showAdbShellDialog by remember { mutableStateOf(false) }
     var showDebloatPresetsDialog by remember { mutableStateOf(false) }
+    var showCustomLauncherDialog by remember { mutableStateOf(false) }
 
     val archiveTitle = when {
         state.isXiaomiRom && !hasCustomDir -> "Auto-Import to Mi Sound Recorder"
@@ -313,9 +314,17 @@ fun CompanionToolsSection(
                 CardDivider()
                 BridgeActionRow(
                     title = "UAD / GitHub Watch Debloat Presets",
-                    summary = "Batch freeze/restore Telemetry, Bixby, Continuity & Preloads via ADB or WatchLink",
+                    summary = "Batch freeze/restore Telemetry, Bixby, Factory/Knox, Continuity, Fonts & Faces",
                     summaryMaxLines = 2,
                     onClick = { showDebloatPresetsDialog = true },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Custom Watch Home Screen & Launcher",
+                    summary = adbHint ?: "Inspect current watch home/RAM, set custom launcher, or dump packages",
+                    summaryMaxLines = 2,
+                    enabled = adbReady,
+                    onClick = { showCustomLauncherDialog = true },
                 )
                 CardDivider()
                 BridgeActionRow(
@@ -499,6 +508,28 @@ fun CompanionToolsSection(
         onRunBatchPreset = { presetId, restore, preferAdb ->
             showDebloatPresetsDialog = false
             onAction(AppUiAction.RunWatchDebloatPreset(presetId = presetId, restore = restore, preferAdb = preferAdb))
+        },
+    )
+
+    CustomHomeLauncherDialog(
+        show = showCustomLauncherDialog,
+        adbConnected = adbReady,
+        onDismiss = { showCustomLauncherDialog = false },
+        onInspectHome = {
+            showCustomLauncherDialog = false
+            onAction(AppUiAction.InspectWatchHomeLauncher)
+        },
+        onSetHome = { target ->
+            showCustomLauncherDialog = false
+            onAction(AppUiAction.SetWatchHomeLauncher(target))
+        },
+        onDumpPackages = {
+            showCustomLauncherDialog = false
+            onAction(AppUiAction.DumpWatchPackages)
+        },
+        onOpenHomeSettings = {
+            showCustomLauncherDialog = false
+            onAction(AppUiAction.RunWatchAdbCommand("am start -a android.settings.HOME_SETTINGS", asRoot = false))
         },
     )
 }

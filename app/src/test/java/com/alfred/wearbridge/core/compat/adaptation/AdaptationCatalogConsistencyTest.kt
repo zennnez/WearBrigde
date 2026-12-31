@@ -36,11 +36,11 @@ class AdaptationCatalogConsistencyTest {
         assertNotNull("supported_apps_v1.json must parse cleanly", catalog)
         catalog!!
 
-        // 1. PackageNames.ALL_HOOK_SCOPES == scope.list
+        // 1. PackageNames.ALL_HOOK_SCOPES == scope.list (excluding optional self-hook MODULE)
         val scopeLines = resolveAppFile("src/main/resources/META-INF/xposed/scope.list")
             .readLines(Charsets.UTF_8)
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && it != PackageNames.MODULE }
         assertEquals(PackageNames.ALL_HOOK_SCOPES, scopeLines)
 
         // 2. SupportedAppRegistry scoped packages == PackageNames.ALL_HOOK_SCOPES

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.core.watchlink.WatchDebloatCatalog
 import com.alfred.wearbridge.data.shell.RootShell
@@ -22,6 +23,7 @@ import java.net.NetworkInterface
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 
 /** Installed Magisk module metadata on the watch (`/data/adb/modules/<id>`). */
@@ -92,6 +94,7 @@ class WatchAdbRepository(
     private val appContext: Context? = context?.applicationContext
     private val prefs: SharedPreferences? =
         appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val discoveryLock = Any()
 
     private val _state = MutableStateFlow(
         WatchAdbState(
@@ -128,12 +131,14 @@ class WatchAdbRepository(
 
     /** Probes for a usable `adb` binary on the phone and discovers mDNS watch endpoints. */
     fun refreshStatus(): WatchAdbState {
+        _state.update { it.copy(busy = true) }
         val adbBin = resolveAdbBinary()
         if (adbBin == null) {
             val next = _state.value.copy(
                 adbAvailable = false,
                 adbPath = null,
                 connected = false,
+                busy = false,
                 statusText = "No adb binary found on phone (install Termux android-tools or place adb in /data/local/tmp/adb); WatchLink remains available.",
             )
             _state.value = next
@@ -187,6 +192,7 @@ class WatchAdbRepository(
             cscSalesCode = probe?.csc.orEmpty(),
             kernelRelease = probe?.kernel.orEmpty(),
             watchRootActive = probe?.rootActive == true,
+            busy = false,
             statusText = when {
                 probe?.connected == true ->
                     "Connected to ${probe.model.ifBlank { currentEndpoint }} (${probe.displayId.ifBlank { "ADB ready" }})"
@@ -1196,16 +1202,13 @@ class WatchAdbRepository(
         return if (res.ok) res.text.lines().firstOrNull()?.trim()?.takeIf { it.isNotBlank() } else null
     }
 
-    private fun discoverMdnsEndpoints(adbBin: String): List<String> {
-        val discovered = linkedSetOf<String>()
-        discovered += discoverMdnsViaUdp()
-        discovered += discoverMdnsViaNsd()
-        val res = shell.exec("${adbBinCmd(adbBin)} mdns services 2>/dev/null || true", timeoutSec = 8L)
-        if (res.ok) {
-            MDNS_ENDPOINT_REGEX.findAll(res.text).forEach { discovered += it.value }
+    private fun discoverMdnsEndpoints(@Suppress("UNUSED_PARAMETER") adbBin: String): List<String> =
+        synchronized(discoveryLock) {
+            val discovered = linkedSetOf<String>()
+            discovered += discoverMdnsViaUdp()
+            discovered += discoverMdnsViaNsd()
+            discovered.filter { SAFE_ENDPOINT_REGEX.matches(it) }.distinct()
         }
-        return discovered.toList()
-    }
 
     private fun discoverMdnsViaUdp(): List<String> {
         val localIps = runCatching {
@@ -1216,31 +1219,43 @@ class WatchAdbRepository(
                 .toSet()
         }.getOrDefault(emptySet())
 
+        val wifiLock = runCatching {
+            val wm = appContext?.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            wm?.createMulticastLock("wearbridge_mdns")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
+
         val found = linkedSetOf<String>()
-        runCatching {
-            DatagramSocket().use { socket ->
-                socket.soTimeout = 1500
-                val query = buildMdnsPtrQuery("_adb-tls-connect._tcp.local")
-                val group = InetAddress.getByName("224.0.0.251")
-                socket.send(DatagramPacket(query, query.size, group, 5353))
-                val buf = ByteArray(4096)
-                val deadline = System.currentTimeMillis() + 1600L
-                while (System.currentTimeMillis() < deadline) {
-                    val packet = DatagramPacket(buf, buf.size)
-                    try {
-                        socket.receive(packet)
-                    } catch (_: Throwable) {
-                        break
-                    }
-                    val senderIp = packet.address?.hostAddress?.trim().orEmpty()
-                    if (senderIp.isBlank() || senderIp.contains(':') || senderIp in localIps) continue
-                    val ports = parseSrvPorts(buf, packet.length)
-                    // Reverse so newest service instance (e.g. "(2)") is tried before stale cached ports.
-                    for (port in ports.asReversed()) {
-                        found += "$senderIp:$port"
+        try {
+            runCatching {
+                DatagramSocket().use { socket ->
+                    socket.soTimeout = 1500
+                    val query = buildMdnsPtrQuery("_adb-tls-connect._tcp.local")
+                    val group = InetAddress.getByName("224.0.0.251")
+                    socket.send(DatagramPacket(query, query.size, group, 5353))
+                    val buf = ByteArray(4096)
+                    val deadline = System.currentTimeMillis() + 1600L
+                    while (System.currentTimeMillis() < deadline) {
+                        val packet = DatagramPacket(buf, buf.size)
+                        try {
+                            socket.receive(packet)
+                        } catch (_: Throwable) {
+                            break
+                        }
+                        val senderIp = packet.address?.hostAddress?.trim().orEmpty()
+                        if (senderIp.isBlank() || senderIp.contains(':') || senderIp in localIps) continue
+                        val ports = parseSrvPorts(buf, packet.length)
+                        // Reverse so newest service instance (e.g. "(2)") is tried before stale cached ports.
+                        for (port in ports.asReversed()) {
+                            found += "$senderIp:$port"
+                        }
                     }
                 }
             }
+        } finally {
+            runCatching { wifiLock?.release() }
         }
         return found.toList()
     }
@@ -1293,44 +1308,86 @@ class WatchAdbRepository(
             ?: return emptyList()
         val found = Collections.synchronizedSet(linkedSetOf<String>())
         val latch = CountDownLatch(1)
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String?) {}
-            override fun onDiscoveryStopped(serviceType: String?) {
-                latch.countDown()
-            }
-            override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
-                latch.countDown()
-            }
-            override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {
-                latch.countDown()
-            }
-            override fun onServiceLost(serviceInfo: NsdServiceInfo?) {}
-            override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
-                if (serviceInfo == null) return
-                runCatching {
-                    nsd.resolveService(
-                        serviceInfo,
-                        object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(info: NsdServiceInfo?, errorCode: Int) {}
-                            override fun onServiceResolved(info: NsdServiceInfo?) {
+        val discoveryActive = AtomicBoolean(false)
+        val resolveQueue = ArrayDeque<NsdServiceInfo>()
+        val resolving = AtomicBoolean(false)
+
+        fun pumpResolve() {
+            val next = synchronized(resolveQueue) {
+                if (resolving.get() || resolveQueue.isEmpty()) null else {
+                    resolving.set(true)
+                    resolveQueue.removeFirst()
+                }
+            } ?: return
+            runCatching {
+                nsd.resolveService(
+                    next,
+                    object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo?, errorCode: Int) {
+                            resolving.set(false)
+                            pumpResolve()
+                        }
+
+                        override fun onServiceResolved(info: NsdServiceInfo?) {
+                            runCatching {
                                 val host = info?.host?.hostAddress?.trim().orEmpty()
                                 val port = info?.port ?: 0
                                 if (host.isNotBlank() && port in 1..65535 && !host.contains(':')) {
                                     found += "$host:$port"
                                 }
                             }
-                        },
-                    )
+                            resolving.set(false)
+                            pumpResolve()
+                        }
+                    },
+                )
+            }.onFailure {
+                resolving.set(false)
+                pumpResolve()
+            }
+        }
+
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String?) {
+                discoveryActive.set(true)
+            }
+
+            override fun onDiscoveryStopped(serviceType: String?) {
+                discoveryActive.set(false)
+                latch.countDown()
+            }
+
+            override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
+                discoveryActive.set(false)
+                latch.countDown()
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {
+                discoveryActive.set(false)
+                latch.countDown()
+            }
+
+            override fun onServiceLost(serviceInfo: NsdServiceInfo?) {}
+
+            override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
+                if (serviceInfo == null) return
+                synchronized(resolveQueue) {
+                    if (resolveQueue.size < 8) {
+                        resolveQueue.addLast(serviceInfo)
+                    }
                 }
+                pumpResolve()
             }
         }
         val started = runCatching {
-            nsd.discoverServices("_adb-tls-connect._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+            nsd.discoverServices("_adb-tls-connect._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
             true
         }.getOrDefault(false)
         if (!started) return emptyList()
         runCatching { latch.await(1800L, TimeUnit.MILLISECONDS) }
-        runCatching { nsd.stopServiceDiscovery(listener) }
+        if (discoveryActive.compareAndSet(true, false)) {
+            runCatching { nsd.stopServiceDiscovery(listener) }
+        }
         return found.toList()
     }
 

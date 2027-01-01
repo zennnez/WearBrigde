@@ -67,12 +67,17 @@ fun RootScreen(
     val type = WearBridgeTheme.typography
     val adb = state.watchAdb
     val watchHook = state.watchHook
+    val watchPlugin = state.watchPlugin
+    val watchTelemetry = state.watchTelemetry
+    val pluginUpdate = state.watchPluginUpdate
     val adbReady = adb.connected && !adb.busy
-    val canWatchLink = state.watchPlugin.connected && !state.watchPlugin.executing && !state.watchPlugin.silentApkUploading
+    val canWatchLink = watchPlugin.connected && !watchPlugin.executing && !watchPlugin.silentApkUploading
     val canWatchAutomation = canWatchLink || adbReady
     val adbHint = if (adbReady) null else "Connect Watch Wireless ADB first"
     val hookReady = !watchHook.busy
     val isWatchRooted = adb.watchRootActive || adb.magiskVersion.isNotBlank() || watchHook.rootActive
+    val watchTelemetryConnected = watchTelemetry.connectionType.isConnected
+    val isBtConnected = watchTelemetryConnected || watchPlugin.connected
 
     var showAdbConnectDialog by remember { mutableStateOf(false) }
     var showAdbShellDialog by remember { mutableStateOf(false) }
@@ -89,6 +94,18 @@ fun RootScreen(
     ) { uri ->
         if (uri != null) {
             onAction(AppUiAction.InstallWatchMagiskModule(uri))
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!adb.busy && !adb.connected) {
+            onAction(AppUiAction.RefreshWatchAdb)
+        }
+        if (!watchPlugin.isRefreshing && !watchPlugin.connected) {
+            onAction(AppUiAction.RefreshWatchPlugin)
+        }
+        if (!pluginUpdate.hasChecked && !pluginUpdate.isChecking) {
+            onAction(AppUiAction.CheckWatchPluginUpdate(manual = false))
         }
     }
 
@@ -128,16 +145,25 @@ fun RootScreen(
                                     isWatchRooted && adb.magiskVersion.isNotBlank() -> "Watch Magisk ${adb.magiskVersion}"
                                     isWatchRooted -> "Watch Root Active"
                                     adb.connected -> adb.watchModel.ifBlank { "Watch Connected (Unrooted)" }
+                                    isBtConnected -> watchPlugin.model.ifBlank {
+                                        watchTelemetry.deviceName.orEmpty().ifBlank { "Galaxy Watch (BT)" }
+                                    }
                                     else -> "Watch Root & Magisk"
                                 },
                                 style = type.heroTitle,
                                 color = colors.inkPrimary,
                             )
                             Text(
-                                text = if (adb.connected) {
-                                    "${adb.endpoint} · CSC ${adb.cscSalesCode.ifBlank { "-" }} · ${adb.firmwareDisplayId.ifBlank { "ADB Ready" }}"
-                                } else {
-                                    adb.statusText
+                                text = when {
+                                    adb.connected ->
+                                        "${adb.endpoint} · CSC ${adb.cscSalesCode.ifBlank { "-" }} · ${adb.firmwareDisplayId.ifBlank { "ADB Ready" }}"
+                                    watchPlugin.connected ->
+                                        "WatchLink BT active · Connect Wireless ADB for Magisk & boot flashing"
+                                    watchTelemetryConnected -> {
+                                        val pct = if (watchTelemetry.batteryLevel >= 0) "${watchTelemetry.batteryLevel}%" else "-"
+                                        "BT Connected ($pct) · WatchLink: Offline · ${adb.statusText}"
+                                    }
+                                    else -> adb.statusText
                                 },
                                 style = type.monoMeta,
                                 color = colors.inkSecondary,
@@ -146,22 +172,27 @@ fun RootScreen(
                         StatusPill(
                             text = when {
                                 isWatchRooted -> "Rooted"
-                                adb.connected -> "Unrooted"
+                                adb.connected -> "ADB · Unrooted"
+                                watchPlugin.connected -> "WatchLink BT"
+                                watchTelemetryConnected -> "BT · ADB Off"
                                 else -> "Offline"
                             },
                             contentColor = when {
                                 isWatchRooted -> colors.success
-                                adb.connected -> colors.warning
+                                watchPlugin.connected -> colors.primary
+                                adb.connected || watchTelemetryConnected -> colors.warning
                                 else -> colors.inkSecondary
                             },
                             containerColor = when {
                                 isWatchRooted -> colors.successContainer
-                                adb.connected -> colors.warningContainer
+                                watchPlugin.connected -> colors.primaryContainer
+                                adb.connected || watchTelemetryConnected -> colors.warningContainer
                                 else -> colors.well
                             },
                             dotColor = when {
                                 isWatchRooted -> colors.success
-                                adb.connected -> colors.warning
+                                watchPlugin.connected -> colors.primary
+                                adb.connected || watchTelemetryConnected -> colors.warning
                                 else -> colors.inkTertiary
                             },
                         )
@@ -208,6 +239,46 @@ fun RootScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        item(key = "watchlink_bridge_card") {
+            Column {
+                SectionHeader(
+                    title = "WatchLink Plugin (Bluetooth Bridge)",
+                    subtitle = when {
+                        watchPlugin.connected ->
+                            "Connected · ${watchPlugin.appVersion.ifBlank { "Active" }} (${watchPlugin.model.ifBlank { "Watch" }})"
+                        pluginUpdate.installedVersion != null ->
+                            "Last pushed v${pluginUpdate.installedVersion} · Open DirtyFrag on watch or reinstall"
+                        else -> "Not installed or not active on watch"
+                    },
+                )
+                Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+                SurfaceCard {
+                    BridgeActionRow(
+                        title = if (pluginUpdate.isBusy) "Pushing WatchLink Plugin…" else "Install / Push WatchLink Plugin",
+                        summary = when {
+                            adbReady ->
+                                "Watch ADB ready — installs silently via ${if (adb.watchRootActive) "Watch Root" else "ADB"} & auto-launches"
+                            state.isRootGranted ->
+                                "Phone Root ready — wakes Watch Plugin & pushes APK over Bluetooth (tap Install on watch)"
+                            else ->
+                                "Downloads & pushes WearDirtyFrag APK over Bluetooth (tap Install on watch)"
+                        },
+                        summaryMaxLines = 2,
+                        enabled = !pluginUpdate.isBusy,
+                        onClick = { onAction(AppUiAction.InstallWatchPluginUpdate(forceRedownload = false)) },
+                    )
+                    CardDivider()
+                    BridgeActionRow(
+                        title = "Ping WatchLink (Bluetooth Data Layer)",
+                        summary = watchPlugin.statusText,
+                        summaryMaxLines = 2,
+                        enabled = !watchPlugin.isRefreshing,
+                        onClick = { onAction(AppUiAction.RefreshWatchPlugin) },
+                    )
                 }
             }
         }

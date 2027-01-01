@@ -847,6 +847,59 @@ class WatchAdbRepository(
     }
 
     /**
+     * Installs [apkFile] (e.g. `WearDirtyFrag` WatchLink plugin) onto the watch via ADB (with
+     * `su -c pm install` watch-root fallback), whitelists it from Doze, and launches it so it
+     * initiates its Bluetooth Wear OS Data Layer handshake immediately.
+     */
+    fun installWatchLinkPlugin(apkFile: File): Pair<Boolean, String> {
+        if (!apkFile.isFile || apkFile.length() <= 0L) {
+            return false to "Cached WatchLink APK file not found"
+        }
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Installing WatchLink plugin on $serial…") }
+
+        var installRes = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote(apkFile.absolutePath)}",
+            timeoutSec = 90L,
+        )
+        var usedWatchRoot = false
+        if (!installRes.ok) {
+            // Fallback to watch root pm install when package installer over ADB rejects.
+            val remoteTmp = "/data/local/tmp/wearbridge-watchlink.apk"
+            val rootCmd = "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote(apkFile.absolutePath)} $remoteTmp && " +
+                "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell " +
+                shellQuote("su -c 'pm install -r -d -g $remoteTmp' ; rm -f $remoteTmp")
+            val rootRes = shell.exec(rootCmd, timeoutSec = 90L)
+            if (rootRes.ok && rootRes.text.contains("Success")) {
+                installRes = rootRes
+                usedWatchRoot = true
+            } else {
+                val msg = "WatchLink ADB install failed: ${installRes.text.ifBlank { rootRes.text }}"
+                _state.update { it.copy(busy = false, statusText = msg, lastOutput = "${installRes.text}\n${rootRes.text}") }
+                return false to msg
+            }
+        }
+
+        val postCmd = "su -c 'dumpsys deviceidle whitelist +${PackageNames.MODULE} 2>/dev/null || true; " +
+            "pm grant ${PackageNames.MODULE} android.permission.POST_NOTIFICATIONS 2>/dev/null || true' 2>/dev/null || true; " +
+            "monkey -p ${PackageNames.MODULE} -c android.intent.category.LAUNCHER 1 2>/dev/null || true"
+        val postRes = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(postCmd)}", timeoutSec = 20L)
+        val probe = probeWatchProperties(adbBin, serial)
+        val method = if (usedWatchRoot || probe.rootActive) "Watch Root + ADB" else "ADB"
+        val summary = "WatchLink installed & launched via $method ($serial)"
+        _state.update {
+            it.copy(
+                busy = false,
+                connected = probe.connected || it.connected,
+                watchRootActive = probe.rootActive || it.watchRootActive,
+                statusText = summary,
+                lastOutput = "${installRes.text}\n${postRes.text}",
+            )
+        }
+        return true to summary
+    }
+
+    /**
      * Pushes the bundled `wearbridge-watchhook.apk` LSPosed module from `:app` assets to the watch,
      * grants Magisk `su` permission, writes [configJson] to `/data/system/wearbridge_watchhook.json`,
      * registers it in LSPosed's `modules_config.db` when present, and preps Watch Camera Controller.

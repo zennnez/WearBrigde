@@ -250,4 +250,32 @@ class UpdateDownloaderTest {
             atomInfo.resolvedApkDownloadUrl,
         )
     }
+
+    @Test
+    fun findLatestCachedApk_picksNewestValidZipMatchingPrefix() {
+        val dir = tempFolder.newFolder("cached-watch-apks")
+        val oldZip = java.io.File(dir, "WearDirtyFrag-v1.0.0.apk").apply {
+            writeBytes(byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 3, 4, 1))
+            setLastModified(1_000L)
+        }
+        val newZip = java.io.File(dir, "WearDirtyFrag-v2.0.0.apk").apply {
+            writeBytes(byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 3, 4, 2))
+            setLastModified(5_000L)
+        }
+        val invalid = java.io.File(dir, "WearDirtyFrag-v3.0.0.apk").apply {
+            writeBytes(byteArrayOf(0, 1, 2, 3))
+            setLastModified(9_000L)
+        }
+        val wrongPrefix = java.io.File(dir, "Other-v4.0.0.apk").apply {
+            writeBytes(byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 3, 4, 3))
+            setLastModified(10_000L)
+        }
+
+        val downloader = UpdateDownloader(
+            updatesDir = dir,
+            filePrefix = UpdateDownloader.WATCH_PLUGIN_FILE_PREFIX,
+        )
+        assertEquals(newZip.name, downloader.findLatestCachedApk()?.name)
+        assertTrue(oldZip.exists() && invalid.exists() && wrongPrefix.exists())
+    }
 }

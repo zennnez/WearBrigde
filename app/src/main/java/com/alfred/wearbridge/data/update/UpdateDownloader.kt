@@ -98,6 +98,18 @@ class UpdateDownloader(
         return file
     }
 
+    /** Returns the newest valid cached APK matching [filePrefix] in [updatesDir], if any. */
+    fun findLatestCachedApk(): File? {
+        val candidates = updatesDir.listFiles { file ->
+            file.isFile &&
+                file.name.startsWith(filePrefix) &&
+                file.name.endsWith(".apk") &&
+                file.length() > 0L &&
+                hasZipHeader(file)
+        } ?: return null
+        return candidates.maxByOrNull { it.lastModified() }
+    }
+
     fun clearApkForTag(tag: String) {
         val target = apkFileForTag(tag)
         val part = File(updatesDir, "${target.name}$PART_SUFFIX")

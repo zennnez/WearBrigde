@@ -2054,17 +2054,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         checked.latest
                     }
 
-                    WatchPluginUpdateCheckResult.NoReleaseFound -> {
-                        val msg = "No installable release found in watch plugin repository"
-                        _watchPluginUpdate.update {
-                            it.copy(isChecking = false, hasChecked = true, statusMessage = msg)
-                        }
-                        emitMessage(msg, isError = true)
-                        return@launch
-                    }
-
+                    WatchPluginUpdateCheckResult.NoReleaseFound,
                     is WatchPluginUpdateCheckResult.Failed -> {
-                        val msg = "Failed to fetch watch plugin version: ${checked.message}"
+                        val cachedFallback = if (forceRedownload) {
+                            null
+                        } else {
+                            withContext(Dispatchers.IO) {
+                                watchPluginUpdateDownloader.findLatestCachedApk()?.let { file ->
+                                    val tag = file.name
+                                        .removePrefix("${UpdateDownloader.WATCH_PLUGIN_FILE_PREFIX}-")
+                                        .removeSuffix(".apk")
+                                    val fallbackInfo = UpdateInfo(
+                                        tag = tag,
+                                        version = tag.removePrefix("v"),
+                                        releaseUrl = PackageNames.WATCH_PLUGIN_REPO_URL,
+                                        notes = "Using cached local WatchLink APK",
+                                        publishedAt = "",
+                                        isPrerelease = tag.contains("-"),
+                                        apkFileName = file.name,
+                                    )
+                                    val valid = WatchPluginUpdateRepository.verifyDownloadedApk(file, fallbackInfo)
+                                    if (valid is WatchPluginApkVerification.Valid) file to fallbackInfo else null
+                                }
+                            }
+                        }
+                        if (cachedFallback != null) {
+                            _watchPluginUpdate.update { it.copy(isChecking = false, hasChecked = true) }
+                            stageAndPushWatchPlugin(cachedFallback.first, cachedFallback.second)
+                            return@launch
+                        }
+                        val msg = when (checked) {
+                            WatchPluginUpdateCheckResult.NoReleaseFound ->
+                                "No installable release found in watch plugin repository"
+                            is WatchPluginUpdateCheckResult.Failed ->
+                                "Failed to fetch watch plugin version: ${checked.message}"
+                            else -> "Watch plugin release check failed"
+                        }
                         _watchPluginUpdate.update {
                             it.copy(isChecking = false, hasChecked = true, statusMessage = msg)
                         }
@@ -2174,6 +2199,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun stageAndPushWatchPlugin(apkFile: File, info: UpdateInfo) {
+        // Prefer silent Watch Root / ADB installation when Wireless ADB is connected or reachable.
+        val adbOnline = withContext(Dispatchers.IO) {
+            watchAdbRepository.state.value.connected || watchAdbRepository.refreshStatus().connected
+        }
+        if (adbOnline) {
+            _watchPluginUpdate.update {
+                it.copy(
+                    installPhase = WatchPluginInstallPhase.Pushing(
+                        tag = info.tag,
+                        transport = WatchApkTransport.WIFI_DIRECT,
+                        detail = "Installing ${info.tag} on watch via ${if (watchAdbRepository.state.value.watchRootActive) "Watch Root" else "ADB"}…",
+                    ),
+                )
+            }
+            val (ok, summary) = withContext(Dispatchers.IO) {
+                watchAdbRepository.installWatchLinkPlugin(apkFile)
+            }
+            if (ok) {
+                watchPluginUpdateRepository.recordPushedVersion(info.version)
+                val known = watchPluginUpdateRepository.knownVersion()
+                _watchPluginUpdate.update { current ->
+                    val latest = current.latestRelease
+                    val hasUpdate = latest != null && (
+                        known.version == null ||
+                            VersionComparator.isNewer(latest.version, known.version)
+                        )
+                    current.copy(
+                        installedVersion = known.version,
+                        versionSource = known.source,
+                        hasUpdate = hasUpdate,
+                        installPhase = WatchPluginInstallPhase.Pushed(
+                            tag = info.tag,
+                            detail = summary,
+                            pushedAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                watchPluginRepository.refreshConnection()
+                emitMessage(summary)
+                return
+            }
+        }
+
+        // Fallback over Bluetooth/Wi-Fi Direct: ensure phone root whitelists/wakes the watch plugin first.
+        withContext(Dispatchers.IO) {
+            runCatching { systemGateway.applyBatteryWhitelist() }
+        }
+
         val preferredName = info.apkFileName?.takeIf { it.isNotBlank() }
             ?: UpdateDownloader.apkFileNameForTag(
                 tag = info.tag,

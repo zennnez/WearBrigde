@@ -291,24 +291,30 @@ class WatchAdbRepository(
 
     fun setupGoogleWalletOnWatch(): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
-        _state.update { it.copy(busy = true, statusText = "Configuring NFC & Google Wallet on watch…") }
+        _state.update { it.copy(busy = true, statusText = "Configuring NFC, Google Wallet & Google Pay on watch…") }
         val watchCmd = buildString {
             append("svc nfc enable 2>/dev/null || true; ")
             append("settings put global nfc_on 1 2>/dev/null || true; ")
-            append("settings put secure nfc_payment_default_component com.google.android.apps.walletnfcrel/com.google.android.gms.tapandpay.hce.service.TpHceService 2>/dev/null || true; ")
             append("pm grant ${PackageNames.GOOGLE_WALLET} android.permission.NFC 2>/dev/null || true; ")
-            append("echo NFC_STATE=\$(settings get global nfc_on 2>/dev/null); ")
-            append("echo PAY_DEFAULT=\$(settings get secure nfc_payment_default_component 2>/dev/null); ")
+            append("pm grant ${PackageNames.GOOGLE_PAY} android.permission.NFC 2>/dev/null || true; ")
             append("if pm path ${PackageNames.GOOGLE_WALLET} >/dev/null 2>&1; then ")
+            append("settings put secure nfc_payment_default_component com.google.android.apps.walletnfcrel/com.google.android.gms.tapandpay.hce.service.TpHceService 2>/dev/null || true; ")
+            append("cmd role add-role-holder android.app.role.WALLET ${PackageNames.GOOGLE_WALLET} 2>/dev/null || true; ")
             append("echo 'Google Wallet installed; opening NFC Payment settings'; ")
             append("am start -a android.settings.NFC_PAYMENT_SETTINGS 2>/dev/null || monkey -p ${PackageNames.GOOGLE_WALLET} -c android.intent.category.LAUNCHER 1 2>/dev/null || true; ")
+            append("elif pm path ${PackageNames.GOOGLE_PAY} >/dev/null 2>&1; then ")
+            append("cmd role add-role-holder android.app.role.WALLET ${PackageNames.GOOGLE_PAY} 2>/dev/null || true; ")
+            append("echo 'Google Pay installed; opening Google Pay & NFC settings'; ")
+            append("monkey -p ${PackageNames.GOOGLE_PAY} -c android.intent.category.LAUNCHER 1 2>/dev/null || am start -a android.settings.NFC_PAYMENT_SETTINGS 2>/dev/null || true; ")
             append("else ")
-            append("echo 'Google Wallet missing; opening Play Store on watch (ensure watch screen lock PIN/Pattern is set)'; ")
+            append("echo 'Google Wallet/Pay missing; opening Play Store on watch (ensure watch screen lock PIN/Pattern is set)'; ")
             append("am start -a android.intent.action.VIEW -d 'market://details?id=${PackageNames.GOOGLE_WALLET}' 2>/dev/null || true; ")
-            append("fi")
+            append("fi; ")
+            append("echo NFC_STATE=\$(settings get global nfc_on 2>/dev/null); ")
+            append("echo PAY_DEFAULT=\$(settings get secure nfc_payment_default_component 2>/dev/null)")
         }
         val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 25L)
-        val summary = if (res.ok) "Watch NFC enabled & Google Wallet configured" else "Watch Wallet setup failed: ${res.text}"
+        val summary = if (res.ok) "Watch NFC enabled & Google Wallet/Pay configured" else "Watch Wallet/Pay setup failed: ${res.text}"
         _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
         return res.ok to summary
     }

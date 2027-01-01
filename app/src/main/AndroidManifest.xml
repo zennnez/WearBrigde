@@ -38,6 +38,7 @@
         <package android:name="com.google.android.gms" />
         <package android:name="com.google.android.apps.fitness" />
         <package android:name="com.google.android.apps.walletnfcrel" />
+        <package android:name="com.google.android.apps.nbu.paisa.user" />
         <package android:name="com.google.android.healthconnect.controller" />
         <package android:name="com.google.android.apps.healthdata" />
         <package android:name="com.milink.service" />

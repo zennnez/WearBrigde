@@ -45,6 +45,7 @@ import com.alfred.wearbridge.ui.components.WearBridgeIcons
 import com.alfred.wearbridge.ui.dashboard.DashboardScreen
 import com.alfred.wearbridge.ui.extensions.EcologyModule
 import com.alfred.wearbridge.ui.extensions.ExtensionsScreen
+import com.alfred.wearbridge.ui.root.RootScreen
 import com.alfred.wearbridge.ui.setup.SetupScreen
 import com.alfred.wearbridge.ui.sync.LinkModule
 import com.alfred.wearbridge.ui.sync.SyncRulesScreen
@@ -86,6 +87,12 @@ private enum class MainTab(
         title = "Ecosystem & Health",
         icon = WearBridgeIcons.EcosystemHub,
         selectedIcon = WearBridgeIcons.EcosystemHubFilled,
+    ),
+    ROOT(
+        label = "Root",
+        title = "Watch Root & Magisk",
+        icon = WearBridgeIcons.ShieldCheck,
+        selectedIcon = WearBridgeIcons.ShieldCheck,
     ),
     SYSTEM(
         label = "System",
@@ -481,6 +488,13 @@ private fun MainShell(
                 onSelectSegment = { selectedEcologySegment = it },
                 activeModule = activeEcologyModule,
                 onOpenModule = { activeEcologyModule = it },
+            )
+
+            MainTab.ROOT -> RootScreen(
+                state = state,
+                contentPadding = padding,
+                scrollBehavior = activeScroll,
+                onAction = onAction,
             )
 
             MainTab.SYSTEM -> SystemScreen(

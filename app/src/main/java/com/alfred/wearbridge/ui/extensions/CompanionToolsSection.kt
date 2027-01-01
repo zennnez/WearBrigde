@@ -1,7 +1,5 @@
 package com.alfred.wearbridge.ui.extensions
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,8 +54,8 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 /**
  * Watch Companion Tools & Automation (Segment 2: "Tools & Plugin"):
  * 1. Watch Companion Enhancements (Voice Recorder boost, ROM/custom recorder auto-archive, remote Camera)
- * 2. Watch Transfer, eSIM & Wallet (Bluedroid/GMS backup & restore, LTE eSIM test mode, Google Wallet)
- * 3. Watch4 One UI 8 Root & Wireless ADB (DirtyFrag/Magisk, Health Platform Dev, Debloat, Shell)
+ * 2. Watch Transfer, eSIM & Wallet (Bluedroid/GMS backup & restore, LTE eSIM test mode, Google Wallet / Google Pay)
+ * 3. Watch Wireless ADB Utilities (Health Platform Dev, Stock SHM Toggle, Debloat, Launcher, Shell — Root & Magisk are in the Root tab)
  * 4. Watch Plugin & Firmware (Firmware update, Restart plugin, Open Galaxy Wearable)
  * 5. Wireless ADB-free Watch APK Installer ([WatchApkInstallCard])
  */
@@ -83,20 +81,10 @@ fun CompanionToolsSection(
 
     var showExportDirDialog by remember { mutableStateOf(false) }
     var showTransferGuide by remember { mutableStateOf(false) }
-    var showWatch4RootGuide by remember { mutableStateOf(false) }
     var showAdbConnectDialog by remember { mutableStateOf(false) }
     var showAdbShellDialog by remember { mutableStateOf(false) }
     var showDebloatPresetsDialog by remember { mutableStateOf(false) }
     var showCustomLauncherDialog by remember { mutableStateOf(false) }
-    var showMagiskManagerDialog by remember { mutableStateOf(false) }
-    var showWatchHookSuiteDialog by remember { mutableStateOf(false) }
-    val magiskModulePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            onAction(AppUiAction.InstallWatchMagiskModule(uri))
-        }
-    }
 
     val archiveTitle = when {
         state.isXiaomiRom && !hasCustomDir -> "Auto-Import to Mi Sound Recorder"
@@ -207,9 +195,9 @@ fun CompanionToolsSection(
                 )
                 CardDivider()
                 BridgeActionRow(
-                    title = "Setup Google Wallet & NFC on Watch",
+                    title = "Setup Google Wallet / Google Pay & NFC",
                     summary = if (canWatchAutomation) {
-                        "Enables watch NFC & opens Google Wallet / Payment settings"
+                        "Enables watch NFC & sets Google Wallet / Google Pay payment defaults"
                     } else {
                         "Connect WatchLink or Wireless ADB first"
                     },
@@ -222,11 +210,11 @@ fun CompanionToolsSection(
 
         Column {
             SectionHeader(
-                title = "Watch4 One UI 8 Root & Wireless ADB",
+                title = "Watch Wireless ADB Utilities",
                 subtitle = if (adb.connected) {
-                    "${adb.watchModel.ifBlank { adb.endpoint }} · ${adb.firmwareDisplayId.ifBlank { "ADB Ready" }}"
+                    "${adb.watchModel.ifBlank { adb.endpoint }} · Watch root & Magisk management moved to Root tab"
                 } else {
-                    adb.statusText
+                    "Watch root & Magisk management live in the Root tab · ${adb.statusText}"
                 },
             )
             Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
@@ -253,80 +241,6 @@ fun CompanionToolsSection(
                     summaryMaxLines = 2,
                     enabled = !adb.busy,
                     onClick = { onAction(AppUiAction.RefreshWatchAdb) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Check Watch4 Root Readiness (ADB)",
-                    summary = adbHint ?: "Inspect model, JZG3 build, bootloader lock & /sdcard/WearBridge/watch_root",
-                    summaryMaxLines = 2,
-                    enabled = adbReady,
-                    onClick = { onAction(AppUiAction.CheckWatch4RootReadiness) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Patch boot.img On-Watch (ADB, armeabi-v7a)",
-                    summary = adbHint ?: "Pushes boot.img + Magisk from watch_root/ & runs BOOTMODE=false boot_patch.sh",
-                    summaryMaxLines = 2,
-                    enabled = adbReady,
-                    onClick = { onAction(AppUiAction.PatchWatchBootOnWatch) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Run DirtyFrag Root Exploit (ADB)",
-                    summary = adbHint ?: "Pushes DirtyFragSetup & dirtyfrag_exploit from watch_root/ & executes on watch",
-                    summaryMaxLines = 2,
-                    enabled = adbReady,
-                    onClick = { onAction(AppUiAction.RunWatchDirtyFragExploit) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Install Magisk APK on Watch (ADB)",
-                    summary = adbHint ?: "Installs Magisk*.apk (+ gw4-adb-keeper.apk) & clears Magisk setup loop",
-                    summaryMaxLines = 2,
-                    enabled = adbReady,
-                    onClick = { onAction(AppUiAction.InstallWatchMagiskApk) },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Install Magisk Module (.zip, ADB)",
-                    summary = adbHint ?: "Pushes selected .zip & runs su -c magisk --install-module headlessly",
-                    summaryMaxLines = 2,
-                    enabled = adbReady,
-                    onClick = {
-                        magiskModulePicker.launch(
-                            arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
-                        )
-                    },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Manage Magisk (Modules & su, ADB)",
-                    summary = adbHint ?: if (adb.magiskVersion.isNotBlank()) {
-                        "Magisk ${adb.magiskVersion} · ${adb.magiskModules.size} modules · ${adb.magiskSuPolicies.size} su grants"
-                    } else {
-                        "Toggle Zygisk/DenyList, enable/remove modules & manage su grants from phone"
-                    },
-                    summaryMaxLines = 2,
-                    enabled = adbReady,
-                    onClick = {
-                        onAction(AppUiAction.RefreshWatchMagiskState)
-                        showMagiskManagerDialog = true
-                    },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "WatchHook LSPosed & Root Suite",
-                    summary = "Push watch module, Tap & Pay / Pay button remap, Camera prep, CSC/Bootloader spoof",
-                    summaryMaxLines = 2,
-                    onClick = { showWatchHookSuiteDialog = true },
-                )
-                CardDivider()
-                BridgeActionRow(
-                    title = "Reboot Watch (ADB)",
-                    summary = adbHint ?: "Reboot watch after DirtyFrag flash or troubleshooting",
-                    summaryMaxLines = 1,
-                    enabled = adbReady,
-                    onClick = { onAction(AppUiAction.RebootWatchAdb) },
                 )
                 CardDivider()
                 BridgeActionRow(
@@ -381,10 +295,11 @@ fun CompanionToolsSection(
                 )
                 CardDivider()
                 BridgeActionRow(
-                    title = "Watch4 One UI 8 Root Setup Guide",
-                    summary = "Bootloader unlock, Bifrost JZG3, & /sdcard/WearBridge/watch_root/ staging",
-                    summaryMaxLines = 2,
-                    onClick = { showWatch4RootGuide = true },
+                    title = "Reboot Watch (ADB)",
+                    summary = adbHint ?: "Reboot watch after troubleshooting",
+                    summaryMaxLines = 1,
+                    enabled = adbReady,
+                    onClick = { onAction(AppUiAction.RebootWatchAdb) },
                 )
                 if (adb.discoveredEndpoints.isNotEmpty()) {
                     for (ep in adb.discoveredEndpoints) {
@@ -487,25 +402,6 @@ fun CompanionToolsSection(
         onDismiss = { showTransferGuide = false },
     )
 
-    ConfirmDialog(
-        show = showWatch4RootGuide,
-        title = "Watch4 One UI 8 Root (DirtyFrag)",
-        summary = "1. Watch: Enable Developer options → OEM unlocking, then reboot to boot menu (hold both buttons → press Power 3x) to unlock bootloader.\n" +
-            "2. Wait until post-boot load settles, then connect Watch Wireless ADB above.\n" +
-            "3. Place files in /sdcard/WearBridge/watch_root/:\n" +
-            "   • boot.img (or boot.img.lz4 / AP_*.tar.md5 from JZG3 matching SM-R860/SM-R870/SM-R890/SM-R895F)\n" +
-            "   • Magisk 31.1 APK (Magisk*.apk — armeabi-v7a binaries are auto-extracted)\n" +
-            "   • oneui8-r860/, oneui8-r870/, oneui8-r890/, or oneui8-r895/ (dirtyfrag_exploit, df_shellcode.bin, dfroot_w4.ko, splicehelper, classes.dex, dfroot_bootstrap)\n" +
-            "   • Optional: gw4-adb-keeper.apk\n" +
-            "4. Run Check Watch4 Root Readiness → Patch boot.img On-Watch → Run DirtyFrag Root Exploit (~5 min) → Install Magisk APK.",
-        confirmText = "Check Readiness",
-        onConfirm = {
-            showWatch4RootGuide = false
-            if (adbReady) onAction(AppUiAction.CheckWatch4RootReadiness)
-        },
-        onDismiss = { showWatch4RootGuide = false },
-    )
-
     AdbConnectDialog(
         show = showAdbConnectDialog,
         initialEndpoint = adb.endpoint,
@@ -577,211 +473,32 @@ fun CompanionToolsSection(
             onAction(AppUiAction.RunWatchAdbCommand("am start -a android.settings.HOME_SETTINGS", asRoot = false))
         },
     )
-
-    WatchMagiskManagerDialog(
-        show = showMagiskManagerDialog,
-        adb = adb,
-        onDismiss = { showMagiskManagerDialog = false },
-        onAction = onAction,
-    )
-
-    WatchRootLspSuiteDialog(
-        show = showWatchHookSuiteDialog,
-        adbConnected = adbReady,
-        watchHook = state.watchHook,
-        onDismiss = { showWatchHookSuiteDialog = false },
-        onAction = onAction,
-    )
 }
 
 @Composable
-private fun WatchMagiskManagerDialog(
+internal fun Watch4RootGuideDialog(
     show: Boolean,
-    adb: com.alfred.wearbridge.data.watchlink.WatchAdbState,
+    adbReady: Boolean,
     onDismiss: () -> Unit,
-    onAction: (AppUiAction) -> Unit,
+    onCheckReadiness: () -> Unit,
 ) {
-    if (!show) return
-    val colors = WearBridgeTheme.colors
-    val type = WearBridgeTheme.typography
-    var pkgInput by remember { mutableStateOf("") }
-    val busy = adb.busy
-    val ready = adb.connected && !busy
-
-    WindowDialog(
-        show = true,
-        title = "Watch Magisk Manager",
-        summary = if (adb.magiskVersion.isNotBlank()) {
-            "Magisk ${adb.magiskVersion} (${adb.endpoint})"
-        } else {
-            "Tap Refresh to read modules & su policies (requires active root)"
+    ConfirmDialog(
+        show = show,
+        title = "Watch4 One UI 8 Root (DirtyFrag)",
+        summary = "1. Watch: Enable Developer options → OEM unlocking, then reboot to boot menu (hold both buttons → press Power 3x) to unlock bootloader.\n" +
+            "2. Wait until post-boot load settles, then connect Watch Wireless ADB above.\n" +
+            "3. Place files in /sdcard/WearBridge/watch_root/:\n" +
+            "   • boot.img (or boot.img.lz4 / AP_*.tar.md5 from JZG3 matching SM-R860/SM-R870/SM-R890/SM-R895F)\n" +
+            "   • Magisk 31.1 APK (Magisk*.apk — armeabi-v7a binaries are auto-extracted)\n" +
+            "   • oneui8-r860/, oneui8-r870/, oneui8-r890/, or oneui8-r895/ (dirtyfrag_exploit, df_shellcode.bin, dfroot_w4.ko, splicehelper, classes.dex, dfroot_bootstrap)\n" +
+            "   • Optional: gw4-adb-keeper.apk\n" +
+            "4. Run Check Watch4 Root Readiness → Patch boot.img On-Watch → Run DirtyFrag Root Exploit (~5 min) → Install Magisk APK.",
+        confirmText = "Check Readiness",
+        onConfirm = {
+            if (adbReady) onCheckReadiness() else onDismiss()
         },
-        onDismissRequest = onDismiss,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ActionChip(
-                    text = if (adb.zygiskEnabled) "Zygisk: ON" else "Zygisk: OFF",
-                    prominent = adb.zygiskEnabled,
-                    accentColor = if (adb.zygiskEnabled) colors.primary else colors.inkSecondary,
-                    enabled = ready,
-                    onClick = { onAction(AppUiAction.SetWatchMagiskSetting("zygisk", !adb.zygiskEnabled)) },
-                )
-                ActionChip(
-                    text = if (adb.denylistEnabled) "DenyList: ON" else "DenyList: OFF",
-                    prominent = adb.denylistEnabled,
-                    accentColor = if (adb.denylistEnabled) colors.primary else colors.inkSecondary,
-                    enabled = ready,
-                    onClick = { onAction(AppUiAction.SetWatchMagiskSetting("denylist", !adb.denylistEnabled)) },
-                )
-            }
-
-            Text(
-                text = "Modules (${adb.magiskModules.size})",
-                style = type.caption,
-                color = colors.inkSecondary,
-            )
-            if (adb.magiskModules.isEmpty()) {
-                Text(
-                    text = "No modules installed in /data/adb/modules",
-                    style = type.monoMeta,
-                    color = colors.inkSecondary,
-                )
-            } else {
-                adb.magiskModules.forEach { mod ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mod.name + if (mod.version.isNotBlank()) " (${mod.version})" else "",
-                                style = type.body,
-                                color = colors.inkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${mod.id} · ${if (mod.pendingRemove) "Remove on reboot" else if (mod.enabled) "Enabled" else "Disabled"}",
-                                style = type.monoMeta,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        ActionChip(
-                            text = if (mod.enabled) "Disable" else "Enable",
-                            enabled = ready,
-                            onClick = { onAction(AppUiAction.ToggleWatchMagiskModule(mod.id, !mod.enabled)) },
-                        )
-                        ActionChip(
-                            text = if (mod.pendingRemove) "Undo" else "Remove",
-                            accentColor = if (mod.pendingRemove) colors.inkSecondary else colors.danger,
-                            enabled = ready,
-                            onClick = { onAction(AppUiAction.RemoveWatchMagiskModule(mod.id, !mod.pendingRemove)) },
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = "Superuser Grants (${adb.magiskSuPolicies.size})",
-                style = type.caption,
-                color = colors.inkSecondary,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(WearBridgeTokens.CardShape)
-                        .background(colors.well)
-                        .border(1.dp, colors.controlBorder, WearBridgeTokens.CardShape)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    if (pkgInput.isEmpty()) {
-                        Text(
-                            text = "com.package.name",
-                            style = type.monoMeta,
-                            color = colors.inkSecondary.copy(alpha = 0.6f),
-                            maxLines = 1,
-                        )
-                    }
-                    BasicTextField(
-                        value = pkgInput,
-                        onValueChange = { pkgInput = it },
-                        singleLine = true,
-                        textStyle = type.monoMeta.copy(color = colors.inkPrimary),
-                        cursorBrush = SolidColor(colors.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                ActionChip(
-                    text = "Grant su",
-                    prominent = true,
-                    enabled = ready && pkgInput.trim().isNotEmpty(),
-                    onClick = {
-                        onAction(AppUiAction.GrantWatchMagiskSuPackage(pkgInput.trim(), grant = true))
-                        pkgInput = ""
-                    },
-                )
-            }
-
-            adb.magiskSuPolicies.forEach { pol ->
-                val granted = pol.policy == 2
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "${pol.packageName} (${pol.uid})",
-                        style = type.monoMeta,
-                        color = colors.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    ActionChip(
-                        text = if (granted) "Deny" else "Grant",
-                        accentColor = if (granted) colors.inkSecondary else colors.primary,
-                        enabled = ready,
-                        onClick = { onAction(AppUiAction.SetWatchMagiskSuPolicy(pol.uid, if (granted) 1 else 2)) },
-                    )
-                    ActionChip(
-                        text = "Revoke",
-                        accentColor = colors.danger,
-                        enabled = ready,
-                        onClick = { onAction(AppUiAction.SetWatchMagiskSuPolicy(pol.uid, -1)) },
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                ActionChip(
-                    text = "Close",
-                    accentColor = colors.inkSecondary,
-                    onClick = onDismiss,
-                )
-                ActionChip(
-                    text = "Refresh",
-                    prominent = true,
-                    enabled = ready,
-                    onClick = { onAction(AppUiAction.RefreshWatchMagiskState) },
-                )
-            }
-        }
-    }
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable

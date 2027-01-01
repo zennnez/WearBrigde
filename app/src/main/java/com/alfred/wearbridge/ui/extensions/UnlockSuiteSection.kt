@@ -337,9 +337,9 @@ fun SpayUnlockSection(
             )
             CardDivider()
             BridgeActionRow(
-                title = "Setup Google Wallet & NFC on Watch",
+                title = "Setup Google Wallet / Google Pay & NFC",
                 summary = if (watchConnected) {
-                    "Enables watch NFC & opens Google Wallet / Payment settings"
+                    "Enables watch NFC & configures Google Wallet / Google Pay"
                 } else {
                     "Connect WatchLink or Wireless ADB first"
                 },

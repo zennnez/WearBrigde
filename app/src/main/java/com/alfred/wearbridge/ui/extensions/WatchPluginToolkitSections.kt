@@ -2219,6 +2219,19 @@ internal fun WatchRootLspSuiteDialog(
                     },
                 )
                 ToolkitCommandChip(
+                    text = "Use Google Pay",
+                    enabled = ready,
+                    onClick = {
+                        onAction(
+                            AppUiAction.SetWatchPaymentApp(
+                                packageName = PackageNames.GOOGLE_PAY,
+                                component = "",
+                                remapPayButton = true,
+                            ),
+                        )
+                    },
+                )
+                ToolkitCommandChip(
                     text = "Use Samsung Pay",
                     enabled = ready,
                     onClick = {

@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +12,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,12 +31,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.alfred.wearbridge.WearBridgeApp
 import com.alfred.wearbridge.core.contract.PackageNames
-import com.alfred.wearbridge.core.health.PureJson
-import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
-import com.alfred.wearbridge.core.watchlink.WatchRootModuleCatalog
 import com.alfred.wearbridge.presentation.AppUiAction
 import com.alfred.wearbridge.presentation.AppUiState
 import com.alfred.wearbridge.ui.components.ActionChip
@@ -42,12 +47,9 @@ import com.alfred.wearbridge.ui.components.SectionHeader
 import com.alfred.wearbridge.ui.components.StatusPill
 import com.alfred.wearbridge.ui.components.SurfaceCard
 import com.alfred.wearbridge.ui.extensions.AdbConnectDialog
-import com.alfred.wearbridge.ui.extensions.AdbShellDialog
-import com.alfred.wearbridge.ui.extensions.CustomHomeLauncherDialog
-import com.alfred.wearbridge.ui.extensions.DebloatPresetsDialog
-import com.alfred.wearbridge.ui.extensions.WatchApkInstallCard
 import com.alfred.wearbridge.ui.theme.WearBridgeTheme
 import com.alfred.wearbridge.ui.theme.WearBridgeTokens
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -85,7 +87,8 @@ fun RootScreen(
 
     var showAdbConnectDialog by remember { mutableStateOf(false) }
 
-    var suPkgInput by remember { mutableStateOf("") }
+    var suAppFilter by remember { mutableStateOf("") }
+    var showSystemSuApps by remember { mutableStateOf(false) }
     var cscInput by remember(watchHook.cscSpoofCode) { mutableStateOf(watchHook.cscSpoofCode) }
     var customPayPkg by remember(watchHook.remapPayButtonPkg) { mutableStateOf(watchHook.remapPayButtonPkg) }
 
@@ -344,13 +347,23 @@ fun RootScreen(
             }
         } else {
             item(key = "watch_magisk_manager") {
+                val installedIds = remember(adb.magiskModules) {
+                    adb.magiskModules.map { it.id.lowercase() }.toSet()
+                }
+                val filteredApps = remember(adb.watchSuApps, suAppFilter, showSystemSuApps) {
+                    val q = suAppFilter.trim().lowercase()
+                    adb.watchSuApps.filter { app ->
+                        (showSystemSuApps || !app.isSystem || app.granted) &&
+                            (q.isEmpty() || app.packageName.lowercase().contains(q))
+                    }
+                }
                 Column {
                     SectionHeader(
                         title = "Watch Magisk Manager",
                         subtitle = if (adb.magiskVersion.isNotBlank()) {
-                            "Magisk ${adb.magiskVersion} · ${adb.magiskModules.size} modules · ${adb.magiskSuPolicies.size} su grants"
+                            "Magisk ${adb.magiskVersion} · ${adb.magiskModules.size} modules · ${adb.magiskSuPolicies.count { it.policy == 2 }} su grants"
                         } else {
-                            "Manage Zygisk, DenyList, Magisk modules & watch superuser permissions"
+                            "Manage Zygisk, DenyList, Magisk modules, WebUIs & watch app root permissions"
                         },
                     )
                     Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
@@ -359,6 +372,57 @@ fun RootScreen(
                             modifier = Modifier.padding(WearBridgeTokens.CardPadding),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            if (adb.busy || adb.installProgress != null) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(WearBridgeTokens.WellShape)
+                                        .background(colors.well)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        InfiniteProgressIndicator(modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = adb.installProgressLabel.ifBlank { adb.statusText },
+                                            style = type.caption,
+                                            color = colors.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        adb.installProgress?.let { frac ->
+                                            Text(
+                                                text = "${(frac * 100).toInt().coerceIn(0, 100)}%",
+                                                style = type.monoMeta,
+                                                color = colors.primary,
+                                            )
+                                        }
+                                    }
+                                    adb.installProgress?.let { frac ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(5.dp)
+                                                .clip(WearBridgeTokens.PillShape)
+                                                .background(colors.gaugeTrack),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(frac.coerceIn(0f, 1f))
+                                                    .fillMaxHeight()
+                                                    .clip(WearBridgeTokens.PillShape)
+                                                    .background(colors.primary),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -378,8 +442,19 @@ fun RootScreen(
                                     onClick = { onAction(AppUiAction.SetWatchMagiskSetting("denylist", !adb.denylistEnabled)) },
                                 )
                                 ActionChip(
+                                    text = if (installedIds.any { it.contains("zygisk") }) "Reinstall ReZygisk" else "Install ReZygisk",
+                                    prominent = installedIds.none { it.contains("zygisk") },
+                                    enabled = magiskReady,
+                                    onClick = { onAction(AppUiAction.InstallWatchCatalogModule("rezygisk")) },
+                                )
+                                ActionChip(
+                                    text = if (installedIds.any { it.contains("lsposed") || it.contains("vector") }) "Reinstall LSPosed" else "Install LSPosed",
+                                    prominent = installedIds.none { it.contains("lsposed") || it.contains("vector") },
+                                    enabled = magiskReady,
+                                    onClick = { onAction(AppUiAction.InstallWatchCatalogModule("vector_lsposed")) },
+                                )
+                                ActionChip(
                                     text = "Install Module (.zip)",
-                                    prominent = true,
                                     enabled = adbReady,
                                     onClick = {
                                         magiskModulePicker.launch(
@@ -404,7 +479,7 @@ fun RootScreen(
                                     text = if (adb.connected) {
                                         "No modules in /data/adb/modules (or tap Refresh Magisk)"
                                     } else {
-                                        "Connect Watch Wireless ADB to inspect /data/adb/modules"
+                                        "Connect Watch Wireless ADB or WatchHook BT to inspect /data/adb/modules"
                                     },
                                     style = type.monoMeta,
                                     color = colors.inkTertiary,
@@ -433,6 +508,14 @@ fun RootScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
+                                            if (mod.hasWebUi) {
+                                                ActionChip(
+                                                    text = "WebUI",
+                                                    prominent = true,
+                                                    enabled = adbReady,
+                                                    onClick = { onAction(AppUiAction.OpenWatchMagiskWebUi(mod.id)) },
+                                                )
+                                            }
                                             ActionChip(
                                                 text = if (mod.enabled) "Disable" else "Enable",
                                                 enabled = magiskReady,
@@ -451,61 +534,83 @@ fun RootScreen(
 
                             CardDivider()
 
-                            Text(
-                                text = "Watch Superuser Permissions (${adb.magiskSuPolicies.size})",
-                                style = type.caption,
-                                color = colors.inkSecondary,
-                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                RootMonoInputField(
-                                    value = suPkgInput,
-                                    onValueChange = { suPkgInput = it },
-                                    placeholder = "com.package.name (grant su)",
-                                    modifier = Modifier.weight(1f),
+                                Text(
+                                    text = "Watch Apps Superuser (${filteredApps.size}/${adb.watchSuApps.size})",
+                                    style = type.caption,
+                                    color = colors.inkSecondary,
                                 )
                                 ActionChip(
-                                    text = "Grant su",
-                                    prominent = true,
-                                    enabled = magiskReady && suPkgInput.trim().isNotEmpty(),
-                                    onClick = {
-                                        onAction(AppUiAction.GrantWatchMagiskSuPackage(suPkgInput.trim(), grant = true))
-                                        suPkgInput = ""
-                                    },
+                                    text = if (showSystemSuApps) "Showing All" else "User + Granted",
+                                    accentColor = if (showSystemSuApps) colors.primary else colors.inkSecondary,
+                                    onClick = { showSystemSuApps = !showSystemSuApps },
                                 )
                             }
-                            if (adb.magiskSuPolicies.isNotEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    adb.magiskSuPolicies.forEach { pol ->
-                                        val granted = pol.policy == 2
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                text = "${pol.packageName} (${pol.uid})",
-                                                style = type.monoMeta,
-                                                color = colors.inkPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            ActionChip(
-                                                text = if (granted) "Deny" else "Grant",
-                                                accentColor = if (granted) colors.inkSecondary else colors.primary,
-                                                enabled = magiskReady,
-                                                onClick = { onAction(AppUiAction.SetWatchMagiskSuPolicy(pol.uid, if (granted) 1 else 2)) },
-                                            )
-                                            ActionChip(
-                                                text = "Revoke",
-                                                accentColor = colors.danger,
-                                                enabled = magiskReady,
-                                                onClick = { onAction(AppUiAction.SetWatchMagiskSuPolicy(pol.uid, -1)) },
-                                            )
+                            RootMonoInputField(
+                                value = suAppFilter,
+                                onValueChange = { suAppFilter = it },
+                                placeholder = "Search watch app package (tap app below to toggle su)...",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (filteredApps.isEmpty()) {
+                                Text(
+                                    text = "Tap Refresh Magisk to load watch apps",
+                                    style = type.monoMeta,
+                                    color = colors.inkTertiary,
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 280.dp)
+                                        .clip(WearBridgeTokens.WellShape)
+                                        .background(colors.well)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        filteredApps.forEach { app ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(WearBridgeTokens.ChipShape)
+                                                    .clickable(enabled = magiskReady) {
+                                                        onAction(
+                                                            AppUiAction.SetWatchMagiskSuPolicy(
+                                                                uid = app.uid,
+                                                                policy = if (app.granted) 1 else 2,
+                                                            ),
+                                                        )
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = app.packageName,
+                                                        style = type.monoMeta,
+                                                        color = colors.inkPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = "UID ${app.uid}${if (app.isSystem) " · System" else " · User"}",
+                                                        style = type.caption,
+                                                        color = colors.inkTertiary,
+                                                    )
+                                                }
+                                                StatusPill(
+                                                    text = if (app.granted) "SU ON" else "SU OFF",
+                                                    contentColor = if (app.granted) colors.success else colors.inkSecondary,
+                                                    containerColor = if (app.granted) colors.successContainer else colors.cardElevated,
+                                                    dotColor = if (app.granted) colors.success else colors.inkTertiary,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -524,7 +629,7 @@ fun RootScreen(
                         subtitle = if (adb.lspInstalled) {
                             "LSPosed ${adb.lspVersion.ifBlank { "Active" }} · ${adb.lspModules.size} modules (managed from phone)"
                         } else {
-                            "Install Vector (LSPosed) below or tap Refresh LSPosed"
+                            "Install LSPosed in Watch Magisk Manager above or tap Refresh"
                         },
                     )
                     Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
@@ -553,9 +658,9 @@ fun RootScreen(
                             if (adb.lspModules.isEmpty()) {
                                 Text(
                                     text = if (adb.lspInstalled) {
-                                        "No LSPosed modules found in modules_config.db (or tap Refresh LSPosed)"
+                                        "No LSPosed modules found (or tap Refresh LSPosed)"
                                     } else {
-                                        "LSPosed not detected yet — install ReZygisk + Vector (LSPosed) below"
+                                        "LSPosed not detected yet — install ReZygisk + LSPosed in Watch Magisk Manager above"
                                     },
                                     style = type.monoMeta,
                                     color = colors.inkTertiary,
@@ -633,6 +738,17 @@ fun RootScreen(
                             }
 
                             if (selectedScopeMod.isNotEmpty()) {
+                                val currentScopes = adb.lspModules
+                                    .firstOrNull { it.packageName == selectedScopeMod }
+                                    ?.scopes
+                                    ?.toSet()
+                                    .orEmpty()
+                                val scopeQuery = scopeTargetInput.trim().lowercase()
+                                val scopeCandidates = remember(adb.watchSuApps, scopeQuery, currentScopes) {
+                                    adb.watchSuApps.filter { app ->
+                                        scopeQuery.isEmpty() || app.packageName.lowercase().contains(scopeQuery)
+                                    }.sortedByDescending { it.packageName in currentScopes }
+                                }
                                 CardDivider()
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -642,7 +758,7 @@ fun RootScreen(
                                     RootMonoInputField(
                                         value = scopeTargetInput,
                                         onValueChange = { scopeTargetInput = it },
-                                        placeholder = "Add scope pkg for ${selectedScopeMod.substringAfterLast('.')}",
+                                        placeholder = "Search or enter scope pkg for ${selectedScopeMod.substringAfterLast('.')}",
                                         modifier = Modifier.weight(1f),
                                     )
                                     ActionChip(
@@ -661,62 +777,56 @@ fun RootScreen(
                                         },
                                     )
                                 }
+                                if (scopeCandidates.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 220.dp)
+                                            .clip(WearBridgeTokens.WellShape)
+                                            .background(colors.well)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            scopeCandidates.forEach { app ->
+                                                val inScope = app.packageName in currentScopes
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(WearBridgeTokens.ChipShape)
+                                                        .clickable(enabled = magiskReady) {
+                                                            onAction(
+                                                                AppUiAction.SetWatchLspScope(
+                                                                    selectedScopeMod,
+                                                                    app.packageName,
+                                                                    add = !inScope,
+                                                                ),
+                                                            )
+                                                        }
+                                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Text(
+                                                        text = app.packageName,
+                                                        style = type.monoMeta,
+                                                        color = colors.inkPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    StatusPill(
+                                                        text = if (inScope) "IN SCOPE" else "ADD",
+                                                        contentColor = if (inScope) colors.primary else colors.inkSecondary,
+                                                        containerColor = if (inScope) colors.primaryContainer else colors.cardElevated,
+                                                        dotColor = if (inScope) colors.primary else colors.inkTertiary,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
-                    }
-                }
-            }
-
-            item(key = "watch_zygisk_lsposed_catalog") {
-                val installedIds = remember(adb.magiskModules) {
-                    adb.magiskModules.map { it.id.lowercase() }.toSet()
-                }
-                Column {
-                    SectionHeader(
-                        title = "Zygisk, LSPosed & Watch Modules",
-                        subtitle = "Install ReZygisk, Vector (LSPosed), & suggested watch modules (ADB or WatchHook BT)",
-                    )
-                    Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
-                    SurfaceCard {
-                        Column(
-                            modifier = Modifier.padding(WearBridgeTokens.CardPadding),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ActionChip(
-                                    text = "Install ReZygisk",
-                                    prominent = installedIds.none { it.contains("zygisk") },
-                                    enabled = magiskReady,
-                                    onClick = { onAction(AppUiAction.InstallWatchCatalogModule("rezygisk")) },
-                                )
-                                ActionChip(
-                                    text = "Install Vector (LSPosed)",
-                                    prominent = installedIds.none { it.contains("lsposed") || it.contains("vector") },
-                                    enabled = magiskReady,
-                                    onClick = { onAction(AppUiAction.InstallWatchCatalogModule("vector_lsposed")) },
-                                )
-                                ActionChip(
-                                    text = "Open Watch LSPosed Manager",
-                                    enabled = watchCommandReady,
-                                    onClick = { onAction(AppUiAction.OpenWatchLsposedManager) },
-                                )
-                            }
-                        }
-                        WatchRootModuleCatalog.MODULES.forEach { modSpec ->
-                            val isInstalled = modSpec.magiskModuleIdHints.any { hint ->
-                                installedIds.any { it.contains(hint) }
-                            }
-                            CardDivider()
-                            BridgeActionRow(
-                                title = "${modSpec.name} (${modSpec.category})${if (isInstalled) " · Installed" else ""}",
-                                summary = modSpec.summary,
-                                summaryMaxLines = 2,
-                                enabled = magiskReady,
-                                onClick = { onAction(AppUiAction.InstallWatchCatalogModule(modSpec.id)) },
-                            )
                         }
                     }
                 }
@@ -964,17 +1074,6 @@ fun RootScreen(
             }
         }
 
-        item(key = "root_watch_apk_install") {
-            Column {
-                SectionHeader(title = "Install Watch APK")
-                Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
-                WatchApkInstallCard(
-                    state = state,
-                    onAction = onAction,
-                )
-            }
-        }
-
         if (isWatchRooted) {
             item(key = "watch_reroot_tools") {
                 CollapsibleSectionCard(
@@ -1037,6 +1136,16 @@ fun RootScreen(
             showAdbConnectDialog = false
             onAction(AppUiAction.ConnectWatchAdb(endpoint = ep, pairEndpoint = pairEp, pairCode = pairCode))
         },
+    )
+
+    val appCtx = LocalContext.current
+    MagiskWebUiDialog(
+        moduleId = adb.webUiModuleId,
+        webRootDir = adb.webUiLocalDir,
+        onExecWatchShell = { cmd ->
+            WearBridgeApp.from(appCtx).watchAdbRepository.execWatchShellForWebUi(cmd)
+        },
+        onDismiss = { onAction(AppUiAction.DismissWatchMagiskWebUi) },
     )
 }
 

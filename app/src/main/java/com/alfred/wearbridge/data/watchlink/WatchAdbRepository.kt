@@ -33,6 +33,7 @@ data class WatchMagiskModule(
     val version: String = "",
     val enabled: Boolean = true,
     val pendingRemove: Boolean = false,
+    val hasWebUi: Boolean = false,
 )
 
 /** Magisk `policies` entry on the watch (`policy`: 2 = grant, 1 = deny). */
@@ -40,6 +41,14 @@ data class WatchMagiskSuPolicy(
     val uid: Int,
     val packageName: String = "",
     val policy: Int = 2,
+)
+
+/** Watch app entry for one-tap Magisk superuser toggling. */
+data class WatchSuApp(
+    val uid: Int,
+    val packageName: String,
+    val isSystem: Boolean = false,
+    val granted: Boolean = false,
 )
 
 /** Installed LSPosed module & scope entry on the watch (`/data/adb/lspd/config/modules_config.db`). */
@@ -76,9 +85,14 @@ data class WatchAdbState(
     val denylistEnabled: Boolean = false,
     val magiskModules: List<WatchMagiskModule> = emptyList(),
     val magiskSuPolicies: List<WatchMagiskSuPolicy> = emptyList(),
+    val watchSuApps: List<WatchSuApp> = emptyList(),
     val lspInstalled: Boolean = false,
     val lspVersion: String = "",
     val lspModules: List<WatchLspModule> = emptyList(),
+    val webUiModuleId: String = "",
+    val webUiLocalDir: String = "",
+    val installProgress: Float? = null,
+    val installProgressLabel: String = "",
     val busy: Boolean = false,
     val statusText: String = "Idle (Wireless ADB optional if WatchLink is active)",
     val lastOutput: String = "",
@@ -696,7 +710,14 @@ class WatchAdbRepository(
 
     fun installWatchMagiskApk(): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
-        _state.update { it.copy(busy = true, statusText = "Installing Magisk & ADB Keeper APKs on watch…") }
+        _state.update {
+            it.copy(
+                busy = true,
+                installProgress = 0.25f,
+                installProgressLabel = "Installing Magisk APK on $serial…",
+                statusText = "Installing Magisk & ADB Keeper APKs on watch…",
+            )
+        }
         val findApk = shell.exec(
             "ls -1 ${shellQuote(WATCH_ROOT_DIR)}/*[Mm]agisk*.apk 2>/dev/null | head -n 1",
             timeoutSec = 5L,
@@ -704,7 +725,7 @@ class WatchAdbRepository(
         val apkPath = findApk.text.lines().firstOrNull()?.trim().orEmpty()
         if (!findApk.ok || apkPath.isBlank()) {
             val msg = "No Magisk*.apk found in $WATCH_ROOT_DIR"
-            _state.update { it.copy(busy = false, statusText = msg) }
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
             return false to msg
         }
         val cmds = buildString {
@@ -722,15 +743,55 @@ class WatchAdbRepository(
         }
         val res = shell.exec(cmds, timeoutSec = 60L)
         val summary = if (res.ok) "Installed Magisk APK (& ADB Keeper if present) on $serial" else "Magisk APK install failed"
-        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
+    }
+
+    /** Push and silently install an arbitrary local APK onto the watch via ADB (with `su pm install` fallback). */
+    fun installWatchApkFile(apkFile: File, label: String): Pair<Boolean, String> {
+        if (!apkFile.isFile || apkFile.length() <= 0L) return false to "APK file not found"
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update {
+            it.copy(
+                busy = true,
+                installProgress = 0.35f,
+                installProgressLabel = "Installing $label via ADB…",
+                statusText = "Installing $label on $serial…",
+            )
+        }
+        var installRes = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote(apkFile.absolutePath)}",
+            timeoutSec = 90L,
+        )
+        if (!installRes.ok) {
+            _state.update { it.copy(installProgress = 0.7f, installProgressLabel = "Retrying $label via Watch Root…") }
+            val remoteTmp = "/data/local/tmp/wearbridge-watch-app.apk"
+            val rootCmd = "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote(apkFile.absolutePath)} $remoteTmp && " +
+                "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell " +
+                shellQuote("su -c 'pm install -r -d -g $remoteTmp' ; rm -f $remoteTmp")
+            val rootRes = shell.exec(rootCmd, timeoutSec = 90L)
+            if (rootRes.ok && rootRes.text.contains("Success")) {
+                installRes = rootRes
+            }
+        }
+        val ok = installRes.ok
+        val summary = if (ok) "Installed $label on $serial" else "APK install failed: ${installRes.text}"
+        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = summary, lastOutput = installRes.text) }
+        return ok to summary
     }
 
     /** Push a user-selected Magisk module `.zip` to the watch and install it via `magisk --install-module`. */
     fun installWatchMagiskModule(uri: Uri): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         val ctx = appContext ?: return false to "Application context unavailable"
-        _state.update { it.copy(busy = true, statusText = "Staging Magisk module .zip for $serial…") }
+        _state.update {
+            it.copy(
+                busy = true,
+                installProgress = 0.15f,
+                installProgressLabel = "Staging Magisk module .zip…",
+                statusText = "Staging Magisk module .zip for $serial…",
+            )
+        }
         val tempZip = File(ctx.cacheDir, "watch_magisk_module.zip")
         return try {
             val copied = ctx.contentResolver.openInputStream(uri)?.use { input ->
@@ -738,14 +799,20 @@ class WatchAdbRepository(
             } ?: 0L
             if (copied <= 0L || !tempZip.isFile) {
                 val msg = "Selected Magisk module .zip could not be read"
-                _state.update { it.copy(busy = false, statusText = msg) }
+                _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
                 return false to msg
             }
-            _state.update { it.copy(statusText = "Installing Magisk module on $serial…") }
+            _state.update {
+                it.copy(
+                    installProgress = 0.55f,
+                    installProgressLabel = "Pushing & installing module on $serial…",
+                    statusText = "Installing Magisk module on $serial…",
+                )
+            }
             installWatchMagiskModuleFile(adbBin, serial, tempZip)
         } catch (e: Exception) {
             val msg = "Magisk module install failed: ${e.message ?: "unknown error"}"
-            _state.update { it.copy(busy = false, statusText = msg) }
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
             false to msg
         } finally {
             tempZip.delete()
@@ -780,11 +847,18 @@ class WatchAdbRepository(
         }
     }
 
-    /** Downloads a `.zip` Magisk/Zygisk/LSPosed module from [downloadUrl] and installs it on watch over ADB. */
+    /** Downloads a `.zip` Magisk/Zygisk/LSPosed module from [downloadUrl] and installs it on watch over ADB with live progress. */
     fun downloadAndInstallMagiskModule(downloadUrl: String, label: String): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         val ctx = appContext ?: return false to "Application context unavailable"
-        _state.update { it.copy(busy = true, statusText = "Downloading $label…") }
+        _state.update {
+            it.copy(
+                busy = true,
+                installProgress = 0.05f,
+                installProgressLabel = "Connecting to download $label…",
+                statusText = "Downloading $label…",
+            )
+        }
         val tempZip = File(ctx.cacheDir, "watch_catalog_module.zip")
         return try {
             val conn = (java.net.URL(downloadUrl).openConnection() as java.net.HttpURLConnection).apply {
@@ -793,14 +867,43 @@ class WatchAdbRepository(
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "WearBridge")
             }
+            val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
             conn.inputStream.use { input ->
-                tempZip.outputStream().use { output -> input.copyTo(output) }
+                tempZip.outputStream().use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    var downloaded = 0L
+                    var lastEmit = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        downloaded += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit > 120L) {
+                            lastEmit = now
+                            val frac = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 1f) else 0.35f
+                            val pct = if (totalBytes > 0L) " (${(frac * 100).toInt()}%)" else ""
+                            _state.update {
+                                it.copy(
+                                    installProgress = 0.05f + frac * 0.65f,
+                                    installProgressLabel = "Downloading $label$pct…",
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            _state.update { it.copy(statusText = "Installing $label on $serial…") }
+            _state.update {
+                it.copy(
+                    installProgress = 0.8f,
+                    installProgressLabel = "Pushing & installing $label on $serial…",
+                    statusText = "Installing $label on $serial…",
+                )
+            }
             installWatchMagiskModuleFile(adbBin, serial, tempZip)
         } catch (t: Throwable) {
             val msg = "$label install failed: ${t.message ?: t.javaClass.simpleName}"
-            _state.update { it.copy(busy = false, statusText = msg) }
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
             false to msg
         } finally {
             tempZip.delete()
@@ -815,37 +918,45 @@ class WatchAdbRepository(
         }
         val res = shell.exec(cmds, timeoutSec = 90L)
         val summary = if (res.ok) "Installed Magisk module on $serial (reboot watch to activate)" else "Magisk module install failed"
-        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
     }
 
-    /** Query Magisk version, Zygisk/DenyList toggles, installed modules, and `su` policies from the watch. */
+    /** Query Magisk version, Zygisk/DenyList toggles, installed modules, `su` policies, and all watch apps. */
     fun refreshWatchMagiskState(): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
-        _state.update { it.copy(busy = true, statusText = "Reading watch Magisk modules & su policies…") }
+        _state.update { it.copy(busy = true, statusText = "Reading watch Magisk modules & apps…") }
         val script = buildString {
-            append("echo MAGISK_VER=\$(su -c 'magisk -v 2>/dev/null || magisk -V 2>/dev/null' 2>/dev/null || echo ''); ")
+            append("PATH=/debug_ramdisk:/sbin:/system_ext/bin:\$PATH; ")
+            append("echo MAGISK_VER=\$(su -c 'magisk -v 2>/dev/null || magisk -V 2>/dev/null' 2>/dev/null || magisk -v 2>/dev/null || echo ''); ")
             append("echo ZYGISK=\$(su -c \"magisk --sqlite \\\"SELECT value FROM settings WHERE key='zygisk';\\\"\" 2>/dev/null | head -n 1); ")
             append("echo DENYLIST=\$(su -c \"magisk --sqlite \\\"SELECT value FROM settings WHERE key='denylist';\\\"\" 2>/dev/null | head -n 1); ")
             append("su -c 'for d in /data/adb/modules/*; do [ -d \"\$d\" ] || continue; id=\$(basename \"\$d\"); ")
             append("name=\$(grep -m1 \"^name=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
             append("ver=\$(grep -m1 \"^version=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
             append("en=1; [ -f \"\$d/disable\" ] && en=0; rem=0; [ -f \"\$d/remove\" ] && rem=1; ")
-            append("echo \"MOD|\$id|\${name:-\$id}|\$ver|\$en|\$rem\"; done' 2>/dev/null || true; ")
+            append("web=0; [ -f \"\$d/webroot/index.html\" ] && web=1; ")
+            append("echo \"MOD|\$id|\${name:-\$id}|\$ver|\$en|\$rem|\$web\"; done' 2>/dev/null || true; ")
             append("su -c 'magisk --sqlite \"SELECT uid,policy FROM policies ORDER BY uid;\"' 2>/dev/null | sed 's/^/POL|/' || true; ")
+            append("pm list packages -3 2>/dev/null | sed 's/^/USR|/' || true; ")
             append("pm list packages -U 2>/dev/null | sed 's/^/PKG|/' || true")
         }
-        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 20L)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 25L)
         val lines = res.text.lines()
         val magiskVer = lines.firstOrNull { it.startsWith("MAGISK_VER=") }?.substringAfter('=')?.trim().orEmpty()
         val zygisk = lines.firstOrNull { it.startsWith("ZYGISK=") }?.substringAfter("value=")?.trim() == "1"
         val denylist = lines.firstOrNull { it.startsWith("DENYLIST=") }?.substringAfter("value=")?.trim() == "1"
-        val uidToPkg = mutableMapOf<Int, String>()
-        lines.filter { it.startsWith("PKG|") }.forEach { line ->
+        val userPkgs = lines.filter { it.startsWith("USR|") }
+            .map { it.removePrefix("USR|").removePrefix("package:").trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val pkgUidPairs = lines.filter { it.startsWith("PKG|") }.mapNotNull { line ->
             val pkg = line.substringAfter("package:").substringBefore(' ').trim()
             val uid = line.substringAfter("uid:", "").substringBefore(',').trim().toIntOrNull()
-            if (pkg.isNotEmpty() && uid != null && uid !in uidToPkg) uidToPkg[uid] = pkg
+            if (pkg.isNotEmpty() && uid != null) pkg to uid else null
         }
+        val uidToPkg = mutableMapOf<Int, String>()
+        pkgUidPairs.forEach { (pkg, uid) -> if (uid !in uidToPkg) uidToPkg[uid] = pkg }
         val modules = lines.filter { it.startsWith("MOD|") }.mapNotNull { line ->
             val parts = line.split('|')
             if (parts.size < 6) return@mapNotNull null
@@ -855,21 +966,35 @@ class WatchAdbRepository(
                 version = parts[3].trim(),
                 enabled = parts[4].trim() == "1",
                 pendingRemove = parts[5].trim() == "1",
+                hasWebUi = parts.getOrNull(6)?.trim() == "1",
             )
         }
+        val policyByUid = mutableMapOf<Int, Int>()
         val policies = lines.filter { it.startsWith("POL|") }.mapNotNull { line ->
             val raw = line.removePrefix("POL|")
             val uid = raw.substringAfter("uid=", "").substringBefore('|').trim().toIntOrNull() ?: return@mapNotNull null
             val pol = raw.substringAfter("policy=", "").substringBefore('|').trim().toIntOrNull() ?: 2
+            policyByUid[uid] = pol
             WatchMagiskSuPolicy(
                 uid = uid,
                 packageName = uidToPkg[uid] ?: "uid:$uid",
                 policy = pol,
             )
         }
+        val suApps = pkgUidPairs
+            .distinctBy { it.first }
+            .map { (pkg, uid) ->
+                WatchSuApp(
+                    uid = uid,
+                    packageName = pkg,
+                    isSystem = pkg !in userPkgs,
+                    granted = policyByUid[uid] == 2,
+                )
+            }
+            .sortedWith(compareByDescending<WatchSuApp> { it.granted }.thenBy { it.isSystem }.thenBy { it.packageName })
         val ok = res.ok && magiskVer.isNotBlank()
         val summary = if (ok) {
-            "Magisk $magiskVer: ${modules.size} modules, ${policies.size} su policies"
+            "Magisk $magiskVer: ${modules.size} modules, ${policies.size} su grants, ${suApps.size} apps"
         } else {
             "Watch Magisk root inactive or unreadable"
         }
@@ -882,11 +1007,47 @@ class WatchAdbRepository(
                 denylistEnabled = denylist,
                 magiskModules = modules,
                 magiskSuPolicies = policies,
+                watchSuApps = suApps,
                 statusText = summary,
                 lastOutput = res.text,
             )
         }
         return ok to summary
+    }
+
+    /** Extracts `/data/adb/modules/[moduleId]/webroot` to local cache so phone WebView can render the module WebUI. */
+    fun stageModuleWebUi(moduleId: String): Pair<Boolean, String> {
+        if (!moduleId.matches(Regex("[A-Za-z0-9._-]+"))) return false to "Invalid module id"
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val ctx = appContext ?: return false to "Application context unavailable"
+        val outDir = File(ctx.cacheDir, "magisk_webui/$moduleId")
+        _state.update { it.copy(busy = true, statusText = "Loading WebUI for $moduleId…") }
+        val extractCmd = "rm -rf ${shellQuote(outDir.absolutePath)} && mkdir -p ${shellQuote(outDir.absolutePath)} && " +
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} exec-out " +
+            shellQuote("su -c 'tar -C /data/adb/modules/$moduleId/webroot -cf - .'") +
+            " | tar -xf - -C ${shellQuote(outDir.absolutePath)} && " +
+            "chmod -R a+rX ${shellQuote(outDir.absolutePath)} && test -f ${shellQuote("${outDir.absolutePath}/index.html")}"
+        val res = shell.exec(extractCmd, timeoutSec = 20L)
+        _state.update { it.copy(busy = false) }
+        return if (res.ok) {
+            _state.update { it.copy(webUiModuleId = moduleId, webUiLocalDir = outDir.absolutePath) }
+            true to outDir.absolutePath
+        } else {
+            false to "Failed loading WebUI for $moduleId: ${res.text}"
+        }
+    }
+
+    fun dismissModuleWebUi() {
+        _state.update { it.copy(webUiModuleId = "", webUiLocalDir = "") }
+    }
+
+    fun execWatchShellForWebUi(command: String): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val res = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote("su -c ${shellQuote(command)}")}",
+            timeoutSec = 25L,
+        )
+        return res.ok to res.text
     }
 
     /** Updates Magisk UI state from a Bluetooth WatchHook Data Layer snapshot. */
@@ -896,6 +1057,7 @@ class WatchAdbRepository(
         denylistEnabled: Boolean,
         modules: List<WatchMagiskModule>,
         suPolicies: List<WatchMagiskSuPolicy>,
+        watchSuApps: List<WatchSuApp> = emptyList(),
     ) {
         _state.update { cur ->
             cur.copy(
@@ -905,6 +1067,7 @@ class WatchAdbRepository(
                 denylistEnabled = denylistEnabled,
                 magiskModules = modules,
                 magiskSuPolicies = suPolicies,
+                watchSuApps = if (watchSuApps.isNotEmpty()) watchSuApps else cur.watchSuApps,
             )
         }
     }
@@ -924,7 +1087,7 @@ class WatchAdbRepository(
         }
     }
 
-    /** Queries watch LSPosed / Vector modules & scopes from `/data/adb/lspd/config/modules_config.db`. */
+    /** Queries watch LSPosed / Vector modules & scopes via `/data/adb/lspd/cli --json` (or `sqlite3` fallback). */
     fun refreshWatchLspState(): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         _state.update { it.copy(busy = true, statusText = "Reading watch LSPosed modules & scopes…") }
@@ -933,37 +1096,102 @@ class WatchAdbRepository(
             append("LSP_VER=''; if [ -n \"\$LSP_DIR\" ] && [ ! -f \"\$LSP_DIR/disable\" ]; then ")
             append("LSP_VER=\$(grep -m1 '^version=' \"\$LSP_DIR/module.prop\" 2>/dev/null | cut -d= -f2-); ")
             append("echo \"LSP_INSTALLED=1\"; echo \"LSP_VER=\${LSP_VER:-active}\"; else echo \"LSP_INSTALLED=0\"; fi; ")
-            append("DB=/data/adb/lspd/config/modules_config.db; ")
-            append("su -c 'if [ -f \"'\"\$DB\"'\" ] && command -v sqlite3 >/dev/null 2>&1; then ")
-            append("sqlite3 \"'\"\$DB\"'\" \"SELECT '\''MOD|'\'' || mid || '\''|'\'' || module_pkg_name || '\''|'\'' || enabled FROM modules ORDER BY mid;\"; ")
-            append("sqlite3 \"'\"\$DB\"'\" \"SELECT '\''SCP|'\'' || mid || '\''|'\'' || app_pkg_name FROM scope WHERE user_id=0 ORDER BY mid,app_pkg_name;\"; ")
-            append("fi' 2>/dev/null || true")
+            append("if [ -x /data/adb/lspd/cli ]; then ")
+            append("echo 'CLI_STATUS='; su -c '/data/adb/lspd/cli --json status' 2>/dev/null || true; ")
+            append("echo 'CLI_MODS='; MODS_JSON=\$(su -c '/data/adb/lspd/cli --json modules ls' 2>/dev/null || true); echo \"\$MODS_JSON\"; ")
+            append("for mp in \$(echo \"\$MODS_JSON\" | grep -oE '\"PACKAGE\":\"[^\"]+\"' | cut -d'\"' -f4); do ")
+            append("echo \"CLI_SCOPE|\$mp|\$(su -c \"/data/adb/lspd/cli --json scope ls \$mp\" 2>/dev/null | tr -d '\\n')\"; ")
+            append("done; ")
+            append("elif [ -f /data/adb/lspd/config/modules_config.db ] && command -v sqlite3 >/dev/null 2>&1; then ")
+            append("su -c 'sqlite3 /data/adb/lspd/config/modules_config.db \"SELECT '\''MOD|'\'' || mid || '\''|'\'' || module_pkg_name || '\''|'\'' || enabled FROM modules ORDER BY mid;\"'; ")
+            append("su -c 'sqlite3 /data/adb/lspd/config/modules_config.db \"SELECT '\''SCP|'\'' || mid || '\''|'\'' || app_pkg_name FROM scope WHERE user_id=0 ORDER BY mid,app_pkg_name;\"'; ")
+            append("fi")
         }
-        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 20L)
-        val lines = res.text.lines()
-        val installed = lines.firstOrNull { it.startsWith("LSP_INSTALLED=") }?.substringAfter('=')?.trim() == "1"
-        val ver = lines.firstOrNull { it.startsWith("LSP_VER=") }?.substringAfter('=')?.trim().orEmpty()
-        val scopesByMid = mutableMapOf<Int, MutableList<String>>()
-        lines.filter { it.startsWith("SCP|") }.forEach { line ->
-            val parts = line.split('|')
-            if (parts.size >= 3) {
-                val mid = parts[1].trim().toIntOrNull() ?: return@forEach
-                val pkg = parts[2].trim()
-                if (pkg.isNotEmpty()) scopesByMid.getOrPut(mid) { mutableListOf() }.add(pkg)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 25L)
+        val rawText = res.text
+        val lines = rawText.lines()
+        val installedDir = lines.firstOrNull { it.startsWith("LSP_INSTALLED=") }?.substringAfter('=')?.trim() == "1"
+        var ver = lines.firstOrNull { it.startsWith("LSP_VER=") }?.substringAfter('=')?.trim().orEmpty()
+        var installed = installedDir
+
+        val scopesByPkg = mutableMapOf<String, List<String>>()
+        lines.filter { it.startsWith("CLI_SCOPE|") }.forEach { line ->
+            val parts = line.split('|', limit = 3)
+            if (parts.size == 3) {
+                val mp = parts[1].trim()
+                val arr = runCatching { org.json.JSONObject(parts[2]).optJSONArray("data") }.getOrNull()
+                if (arr != null) {
+                    scopesByPkg[mp] = buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.opt(i)
+                            val pkgName = when (item) {
+                                is String -> item.substringBefore('/').trim()
+                                is org.json.JSONObject -> item.optString("PACKAGE", item.optString("packageName", "")).substringBefore('/').trim()
+                                else -> ""
+                            }
+                            if (pkgName.isNotEmpty()) add(pkgName)
+                        }
+                    }
+                }
             }
         }
-        val modules = lines.filter { it.startsWith("MOD|") }.mapNotNull { line ->
-            val parts = line.split('|')
-            if (parts.size < 4) return@mapNotNull null
-            val mid = parts[1].trim().toIntOrNull() ?: return@mapNotNull null
-            val pkg = parts[2].trim()
-            if (pkg.isEmpty()) return@mapNotNull null
-            WatchLspModule(
-                mid = mid,
-                packageName = pkg,
-                enabled = parts[3].trim() == "1",
-                scopes = scopesByMid[mid].orEmpty(),
-            )
+
+        val cliStatusBlock = rawText.substringAfter("CLI_STATUS=", "").substringBefore("CLI_MODS=", "").trim()
+        if (cliStatusBlock.startsWith("{")) {
+            val statusData = runCatching { org.json.JSONObject(cliStatusBlock).optJSONObject("data") }.getOrNull()
+            if (statusData != null) {
+                installed = true
+                val fv = statusData.optString("Framework Version", "")
+                if (fv.isNotBlank()) ver = fv
+            }
+        }
+
+        val cliModsBlock = rawText.substringAfter("CLI_MODS=", "").substringBefore("CLI_SCOPE|", "").trim()
+        val modules = if (cliModsBlock.startsWith("{")) {
+            val arr = runCatching { org.json.JSONObject(cliModsBlock).optJSONArray("data") }.getOrNull()
+            buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val m = arr.optJSONObject(i) ?: continue
+                        val pkg = m.optString("PACKAGE", "").trim()
+                        val uid = m.optInt("UID", i)
+                        val statusStr = m.optString("STATUS", "").lowercase()
+                        if (pkg.isNotEmpty()) {
+                            add(
+                                WatchLspModule(
+                                    mid = uid,
+                                    packageName = pkg,
+                                    enabled = statusStr == "enabled",
+                                    scopes = scopesByPkg[pkg].orEmpty(),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            val scopesByMid = mutableMapOf<Int, MutableList<String>>()
+            lines.filter { it.startsWith("SCP|") }.forEach { line ->
+                val parts = line.split('|')
+                if (parts.size >= 3) {
+                    val mid = parts[1].trim().toIntOrNull() ?: return@forEach
+                    val pkg = parts[2].trim()
+                    if (pkg.isNotEmpty()) scopesByMid.getOrPut(mid) { mutableListOf() }.add(pkg)
+                }
+            }
+            lines.filter { it.startsWith("MOD|") }.mapNotNull { line ->
+                val parts = line.split('|')
+                if (parts.size < 4) return@mapNotNull null
+                val mid = parts[1].trim().toIntOrNull() ?: return@mapNotNull null
+                val pkg = parts[2].trim()
+                if (pkg.isEmpty()) return@mapNotNull null
+                WatchLspModule(
+                    mid = mid,
+                    packageName = pkg,
+                    enabled = parts[3].trim() == "1",
+                    scopes = scopesByMid[mid].orEmpty(),
+                )
+            }
         }
         val summary = if (installed) {
             "LSPosed $ver: ${modules.size} modules"
@@ -983,16 +1211,16 @@ class WatchAdbRepository(
         return res.ok to summary
     }
 
-    /** Enables or disables an LSPosed module on the watch via `modules_config.db` or `cli`. */
+    /** Enables or disables an LSPosed module on the watch via `/data/adb/lspd/cli` or `sqlite3`. */
     fun setWatchLspModuleEnabled(packageName: String, enabled: Boolean): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         if (!packageName.matches(Regex("[A-Za-z0-9._]+"))) return false to "Invalid module package"
         val en = if (enabled) 1 else 0
+        val verb = if (enabled) "enable" else "disable"
         _state.update { it.copy(busy = true, statusText = "Updating LSPosed $packageName…") }
-        val cmd = "su -c 'DB=/data/adb/lspd/config/modules_config.db; " +
-            "if [ -f \"\$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then " +
-            "sqlite3 \"\$DB\" \"UPDATE modules SET enabled=$en WHERE module_pkg_name='\''$packageName'\'';\"; " +
-            "elif [ -x /data/adb/lspd/cli ]; then /data/adb/lspd/cli modules set $packageName --enable=$enabled; " +
+        val cmd = "su -c 'if [ -x /data/adb/lspd/cli ]; then /data/adb/lspd/cli modules $verb $packageName; " +
+            "elif [ -f /data/adb/lspd/config/modules_config.db ] && command -v sqlite3 >/dev/null 2>&1; then " +
+            "sqlite3 /data/adb/lspd/config/modules_config.db \"UPDATE modules SET enabled=$en WHERE module_pkg_name='\''$packageName'\'';\"; " +
             "else exit 1; fi'"
         val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 15L)
         if (!res.ok) {
@@ -1009,12 +1237,15 @@ class WatchAdbRepository(
             return false to "Invalid package name"
         }
         _state.update { it.copy(busy = true, statusText = "${if (add) "Adding" else "Removing"} $targetPackage scope…") }
+        val cliVerb = if (add) "add" else "rm"
         val sql = if (add) {
             "INSERT OR IGNORE INTO scope(mid,app_pkg_name,user_id) SELECT mid,'$targetPackage',0 FROM modules WHERE module_pkg_name='$modulePackage';"
         } else {
             "DELETE FROM scope WHERE app_pkg_name='$targetPackage' AND user_id=0 AND mid IN (SELECT mid FROM modules WHERE module_pkg_name='$modulePackage');"
         }
-        val cmd = "su -c 'sqlite3 /data/adb/lspd/config/modules_config.db \"$sql\"'"
+        val cmd = "su -c 'if [ -x /data/adb/lspd/cli ]; then /data/adb/lspd/cli scope $cliVerb $modulePackage $targetPackage/0; " +
+            "elif command -v sqlite3 >/dev/null 2>&1; then sqlite3 /data/adb/lspd/config/modules_config.db \"$sql\"; " +
+            "else exit 1; fi'"
         val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 15L)
         if (!res.ok) {
             _state.update { it.copy(busy = false, statusText = "Failed updating LSPosed scope", lastOutput = res.text) }
@@ -1222,7 +1453,11 @@ class WatchAdbRepository(
                 append("pm grant com.samsung.android.watch.cameracontroller android.permission.BLUETOOTH_SCAN 2>/dev/null || true; ")
                 append("pm grant com.samsung.android.watch.cameracontroller android.permission.POST_NOTIFICATIONS 2>/dev/null || true; ")
                 append("LSPD=0; [ -d /data/adb/lspd ] && LSPD=1; echo LSPD_PRESENT=\$LSPD; ")
-                append("if [ \"\$LSPD\" = \"1\" ] && [ -f /data/adb/lspd/config/modules_config.db ] && command -v sqlite3 >/dev/null 2>&1; then ")
+                append("if [ -x /data/adb/lspd/cli ]; then ")
+                append("/data/adb/lspd/cli modules enable $WATCHHOOK_PKG 2>/dev/null || true; ")
+                append("/data/adb/lspd/cli scope add $WATCHHOOK_PKG $WATCHHOOK_PKG/0 com.samsung.android.watch.cameracontroller/0 com.samsung.android.wearable.sysui/0 com.samsung.android.shealthmonitor/0 com.samsung.android.wear.shealth/0 com.samsung.android.samsungpay.gear/0 com.samsung.android.cidmanager/0 2>/dev/null || true; ")
+                append("echo LSPD_DB_ENABLED=1; ")
+                append("elif [ \"\$LSPD\" = \"1\" ] && [ -f /data/adb/lspd/config/modules_config.db ] && command -v sqlite3 >/dev/null 2>&1; then ")
                 append("MID=\$(sqlite3 /data/adb/lspd/config/modules_config.db \"SELECT mid FROM modules WHERE module_pkg_name='$WATCHHOOK_PKG' LIMIT 1;\"); ")
                 append("if [ -n \"\$MID\" ]; then ")
                 append("sqlite3 /data/adb/lspd/config/modules_config.db \"UPDATE modules SET enabled=1 WHERE mid=\$MID;\"; ")

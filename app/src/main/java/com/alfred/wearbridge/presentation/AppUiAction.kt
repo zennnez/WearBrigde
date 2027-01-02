@@ -158,6 +158,8 @@ sealed interface AppUiAction {
     data object RefreshWatchLspState : AppUiAction
     data class SetWatchLspModuleEnabled(val packageName: String, val enabled: Boolean) : AppUiAction
     data class SetWatchLspScope(val modulePackage: String, val targetPackage: String, val add: Boolean) : AppUiAction
+    data class OpenWatchMagiskWebUi(val moduleId: String) : AppUiAction
+    data object DismissWatchMagiskWebUi : AppUiAction
     data object InspectWatchHomeLauncher : AppUiAction
     data class SetWatchHomeLauncher(val componentOrPackage: String) : AppUiAction
     data object DumpWatchPackages : AppUiAction

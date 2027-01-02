@@ -247,8 +247,10 @@ object WatchHookActionExecutor {
             append("name=\$(grep -m1 \"^name=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
             append("ver=\$(grep -m1 \"^version=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
             append("en=1; [ -f \"\$d/disable\" ] && en=0; rem=0; [ -f \"\$d/remove\" ] && rem=1; ")
-            append("echo \"MOD|\$id|\${name:-\$id}|\$ver|\$en|\$rem\"; done 2>/dev/null || true; ")
+            append("web=0; [ -f \"\$d/webroot/index.html\" ] && web=1; ")
+            append("echo \"MOD|\$id|\${name:-\$id}|\$ver|\$en|\$rem|\$web\"; done 2>/dev/null || true; ")
             append("magisk --sqlite \"SELECT uid,policy FROM policies ORDER BY uid;\" 2>/dev/null | sed 's/^/POL|/' || true; ")
+            append("pm list packages -3 2>/dev/null | sed 's/^/USR|/' || true; ")
             append("pm list packages -U 2>/dev/null | sed 's/^/PKG|/' || true")
         }
         val res = execSu(script)
@@ -256,12 +258,17 @@ object WatchHookActionExecutor {
         val magiskVer = lines.firstOrNull { it.startsWith("MAGISK_VER=") }?.substringAfter('=')?.trim().orEmpty()
         val zygisk = lines.firstOrNull { it.startsWith("ZYGISK=") }?.substringAfter("value=")?.trim() == "1"
         val denylist = lines.firstOrNull { it.startsWith("DENYLIST=") }?.substringAfter("value=")?.trim() == "1"
-        val uidToPkg = mutableMapOf<Int, String>()
-        lines.filter { it.startsWith("PKG|") }.forEach { line ->
+        val userPkgs = lines.filter { it.startsWith("USR|") }
+            .map { it.removePrefix("USR|").removePrefix("package:").trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val pkgUidPairs = lines.filter { it.startsWith("PKG|") }.mapNotNull { line ->
             val pkg = line.substringAfter("package:").substringBefore(' ').trim()
             val uid = line.substringAfter("uid:", "").substringBefore(',').trim().toIntOrNull()
-            if (pkg.isNotEmpty() && uid != null && uid !in uidToPkg) uidToPkg[uid] = pkg
+            if (pkg.isNotEmpty() && uid != null) pkg to uid else null
         }
+        val uidToPkg = mutableMapOf<Int, String>()
+        pkgUidPairs.forEach { (pkg, uid) -> if (uid !in uidToPkg) uidToPkg[uid] = pkg }
         val modulesArr = JSONArray()
         lines.filter { it.startsWith("MOD|") }.forEach { line ->
             val parts = line.split('|')
@@ -273,16 +280,19 @@ object WatchHookActionExecutor {
                         .put("name", parts[2].trim().ifEmpty { id })
                         .put("version", parts[3].trim())
                         .put("enabled", parts[4].trim() == "1")
-                        .put("pendingRemove", parts[5].trim() == "1"),
+                        .put("pendingRemove", parts[5].trim() == "1")
+                        .put("hasWebUi", parts.getOrNull(6)?.trim() == "1"),
                 )
             }
         }
+        val policyByUid = mutableMapOf<Int, Int>()
         val policiesArr = JSONArray()
         lines.filter { it.startsWith("POL|") }.forEach { line ->
             val raw = line.removePrefix("POL|")
             val uid = raw.substringAfter("uid=", "").substringBefore('|').trim().toIntOrNull()
             if (uid != null) {
                 val pol = raw.substringAfter("policy=", "").substringBefore('|').trim().toIntOrNull() ?: 2
+                policyByUid[uid] = pol
                 policiesArr.put(
                     JSONObject()
                         .put("uid", uid)
@@ -291,6 +301,16 @@ object WatchHookActionExecutor {
                 )
             }
         }
+        val appsArr = JSONArray()
+        pkgUidPairs.distinctBy { it.first }.forEach { (pkg, uid) ->
+            appsArr.put(
+                JSONObject()
+                    .put("u", uid)
+                    .put("p", pkg)
+                    .put("s", pkg !in userPkgs)
+                    .put("g", policyByUid[uid] == 2),
+            )
+        }
         val ok = res.ok && magiskVer.isNotBlank()
         val payload = JSONObject()
             .put("magiskVersion", magiskVer)
@@ -298,6 +318,7 @@ object WatchHookActionExecutor {
             .put("denylistEnabled", denylist)
             .put("modules", modulesArr)
             .put("suPolicies", policiesArr)
+            .put("apps", appsArr)
             .toString()
         val summary = if (ok) {
             "Magisk $magiskVer: ${modulesArr.length()} modules, ${policiesArr.length()} su policies (BT)"
@@ -429,42 +450,98 @@ object WatchHookActionExecutor {
             append("LSP_VER=''; if [ -n \"\$LSP_DIR\" ] && [ ! -f \"\$LSP_DIR/disable\" ]; then ")
             append("LSP_VER=\$(grep -m1 '^version=' \"\$LSP_DIR/module.prop\" 2>/dev/null | cut -d= -f2-); ")
             append("echo \"LSP_INSTALLED=1\"; echo \"LSP_VER=\${LSP_VER:-active}\"; else echo \"LSP_INSTALLED=0\"; fi; ")
-            append("DB=/data/adb/lspd/config/modules_config.db; ")
-            append("if [ -f \"\$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then ")
-            append("sqlite3 \"\$DB\" \"SELECT 'MOD|' || mid || '|' || module_pkg_name || '|' || enabled FROM modules ORDER BY mid;\" 2>/dev/null || true; ")
-            append("sqlite3 \"\$DB\" \"SELECT 'SCP|' || mid || '|' || app_pkg_name FROM scope WHERE user_id=0 ORDER BY mid,app_pkg_name;\" 2>/dev/null || true; ")
-            append("elif [ -x /data/adb/lspd/cli ]; then ")
-            append("/data/adb/lspd/cli modules ls 2>/dev/null | sed 's/^/CLI|/' || true; ")
+            append("if [ -x /data/adb/lspd/cli ]; then ")
+            append("echo 'CLI_STATUS='; /data/adb/lspd/cli --json status 2>/dev/null || true; ")
+            append("echo 'CLI_MODS='; MODS_JSON=\$(/data/adb/lspd/cli --json modules ls 2>/dev/null || true); echo \"\$MODS_JSON\"; ")
+            append("for mp in \$(echo \"\$MODS_JSON\" | grep -oE '\"PACKAGE\":\"[^\"]+\"' | cut -d'\"' -f4); do ")
+            append("echo \"CLI_SCOPE|\$mp|\$(/data/adb/lspd/cli --json scope ls \$mp 2>/dev/null | tr -d '\\n')\"; ")
+            append("done; ")
+            append("elif [ -f /data/adb/lspd/config/modules_config.db ] && command -v sqlite3 >/dev/null 2>&1; then ")
+            append("sqlite3 /data/adb/lspd/config/modules_config.db \"SELECT 'MOD|' || mid || '|' || module_pkg_name || '|' || enabled FROM modules ORDER BY mid;\" 2>/dev/null || true; ")
+            append("sqlite3 /data/adb/lspd/config/modules_config.db \"SELECT 'SCP|' || mid || '|' || app_pkg_name FROM scope WHERE user_id=0 ORDER BY mid,app_pkg_name;\" 2>/dev/null || true; ")
             append("fi")
         }
         val res = execSu(script)
-        val lines = res.output.lines()
-        val installed = lines.firstOrNull { it.startsWith("LSP_INSTALLED=") }?.substringAfter('=')?.trim() == "1"
-        val ver = lines.firstOrNull { it.startsWith("LSP_VER=") }?.substringAfter('=')?.trim().orEmpty()
-        val scopesByMid = mutableMapOf<Int, MutableList<String>>()
-        lines.filter { it.startsWith("SCP|") }.forEach { line ->
-            val parts = line.split('|')
-            if (parts.size >= 3) {
-                val mid = parts[1].trim().toIntOrNull() ?: return@forEach
-                val pkg = parts[2].trim()
-                if (pkg.isNotEmpty()) scopesByMid.getOrPut(mid) { mutableListOf() }.add(pkg)
+        val rawText = res.output
+        val lines = rawText.lines()
+        var installed = lines.firstOrNull { it.startsWith("LSP_INSTALLED=") }?.substringAfter('=')?.trim() == "1"
+        var ver = lines.firstOrNull { it.startsWith("LSP_VER=") }?.substringAfter('=')?.trim().orEmpty()
+        val scopesByPkg = mutableMapOf<String, List<String>>()
+        lines.filter { it.startsWith("CLI_SCOPE|") }.forEach { line ->
+            val parts = line.split('|', limit = 3)
+            if (parts.size == 3) {
+                val mp = parts[1].trim()
+                val arr = runCatching { JSONObject(parts[2]).optJSONArray("data") }.getOrNull()
+                if (arr != null) {
+                    scopesByPkg[mp] = buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.opt(i)
+                            val pkgName = when (item) {
+                                is String -> item.substringBefore('/').trim()
+                                is JSONObject -> item.optString("PACKAGE", item.optString("packageName", "")).substringBefore('/').trim()
+                                else -> ""
+                            }
+                            if (pkgName.isNotEmpty()) add(pkgName)
+                        }
+                    }
+                }
+            }
+        }
+        val cliStatusBlock = rawText.substringAfter("CLI_STATUS=", "").substringBefore("CLI_MODS=", "").trim()
+        if (cliStatusBlock.startsWith("{")) {
+            val statusData = runCatching { JSONObject(cliStatusBlock).optJSONObject("data") }.getOrNull()
+            if (statusData != null) {
+                installed = true
+                val fv = statusData.optString("Framework Version", "")
+                if (fv.isNotBlank()) ver = fv
             }
         }
         val modsArr = JSONArray()
-        lines.filter { it.startsWith("MOD|") }.forEach { line ->
-            val parts = line.split('|')
-            if (parts.size >= 4) {
-                val mid = parts[1].trim().toIntOrNull() ?: return@forEach
-                val pkg = parts[2].trim()
-                val enabled = parts[3].trim() == "1"
-                if (pkg.isNotEmpty()) {
-                    modsArr.put(
-                        JSONObject()
-                            .put("mid", mid)
-                            .put("packageName", pkg)
-                            .put("enabled", enabled)
-                            .put("scopes", JSONArray(scopesByMid[mid].orEmpty())),
-                    )
+        val cliModsBlock = rawText.substringAfter("CLI_MODS=", "").substringBefore("CLI_SCOPE|", "").trim()
+        if (cliModsBlock.startsWith("{")) {
+            val arr = runCatching { JSONObject(cliModsBlock).optJSONArray("data") }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val pkg = m.optString("PACKAGE", "").trim()
+                    val uid = m.optInt("UID", i)
+                    val enabled = m.optString("STATUS", "").equals("enabled", ignoreCase = true)
+                    if (pkg.isNotEmpty()) {
+                        modsArr.put(
+                            JSONObject()
+                                .put("mid", uid)
+                                .put("packageName", pkg)
+                                .put("enabled", enabled)
+                                .put("scopes", JSONArray(scopesByPkg[pkg].orEmpty())),
+                        )
+                    }
+                }
+            }
+        } else {
+            val scopesByMid = mutableMapOf<Int, MutableList<String>>()
+            lines.filter { it.startsWith("SCP|") }.forEach { line ->
+                val parts = line.split('|')
+                if (parts.size >= 3) {
+                    val mid = parts[1].trim().toIntOrNull() ?: return@forEach
+                    val pkg = parts[2].trim()
+                    if (pkg.isNotEmpty()) scopesByMid.getOrPut(mid) { mutableListOf() }.add(pkg)
+                }
+            }
+            lines.filter { it.startsWith("MOD|") }.forEach { line ->
+                val parts = line.split('|')
+                if (parts.size >= 4) {
+                    val mid = parts[1].trim().toIntOrNull() ?: return@forEach
+                    val pkg = parts[2].trim()
+                    val enabled = parts[3].trim() == "1"
+                    if (pkg.isNotEmpty()) {
+                        modsArr.put(
+                            JSONObject()
+                                .put("mid", mid)
+                                .put("packageName", pkg)
+                                .put("enabled", enabled)
+                                .put("scopes", JSONArray(scopesByMid[mid].orEmpty())),
+                        )
+                    }
                 }
             }
         }
@@ -485,12 +562,11 @@ object WatchHookActionExecutor {
         val pkg = args.optString("packageName", "").trim()
         if (!pkg.matches(Regex("[A-Za-z0-9._]+"))) return ActionResult(false, "Invalid module package", "")
         val en = if (args.optBoolean("enabled", true)) 1 else 0
+        val verb = if (en == 1) "enable" else "disable"
         val res = execSu(
-            "DB=/data/adb/lspd/config/modules_config.db; " +
-                "if [ -f \"\$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then " +
-                "sqlite3 \"\$DB\" \"UPDATE modules SET enabled=$en WHERE module_pkg_name='$pkg';\"; " +
-                "elif [ -x /data/adb/lspd/cli ]; then " +
-                "/data/adb/lspd/cli modules set $pkg --enable=${en == 1} 2>&1; " +
+            "if [ -x /data/adb/lspd/cli ]; then /data/adb/lspd/cli modules $verb $pkg; " +
+                "elif [ -f /data/adb/lspd/config/modules_config.db ] && command -v sqlite3 >/dev/null 2>&1; then " +
+                "sqlite3 /data/adb/lspd/config/modules_config.db \"UPDATE modules SET enabled=$en WHERE module_pkg_name='$pkg';\"; " +
                 "else echo 'NO_LSPD_DB_OR_CLI'; exit 1; fi",
         )
         if (!res.ok) return ActionResult(false, "Failed updating LSPosed module: ${res.output}", res.output)
@@ -504,16 +580,16 @@ object WatchHookActionExecutor {
         if (!modPkg.matches(Regex("[A-Za-z0-9._]+")) || !targetPkg.matches(Regex("[A-Za-z0-9._]+"))) {
             return ActionResult(false, "Invalid package name", "")
         }
+        val cliVerb = if (add) "add" else "rm"
         val sql = if (add) {
             "INSERT OR IGNORE INTO scope(mid,app_pkg_name,user_id) SELECT mid,'$targetPkg',0 FROM modules WHERE module_pkg_name='$modPkg';"
         } else {
             "DELETE FROM scope WHERE app_pkg_name='$targetPkg' AND user_id=0 AND mid IN (SELECT mid FROM modules WHERE module_pkg_name='$modPkg');"
         }
         val res = execSu(
-            "DB=/data/adb/lspd/config/modules_config.db; " +
-                "if [ -f \"\$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then " +
-                "sqlite3 \"\$DB\" \"$sql\"; " +
-                "else echo 'NO_LSPD_SQLITE'; exit 1; fi",
+            "if [ -x /data/adb/lspd/cli ]; then /data/adb/lspd/cli scope $cliVerb $modPkg $targetPkg/0; " +
+                "elif command -v sqlite3 >/dev/null 2>&1; then sqlite3 /data/adb/lspd/config/modules_config.db \"$sql\"; " +
+                "else echo 'NO_LSPD_CLI_OR_SQLITE'; exit 1; fi",
         )
         if (!res.ok) return ActionResult(false, "Failed updating LSPosed scope: ${res.output}", res.output)
         return handleLspStatus()

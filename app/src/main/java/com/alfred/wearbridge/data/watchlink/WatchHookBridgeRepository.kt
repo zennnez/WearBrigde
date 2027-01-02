@@ -83,6 +83,7 @@ class WatchHookBridgeRepository(
         denylistEnabled: Boolean,
         modules: List<WatchMagiskModule>,
         suPolicies: List<WatchMagiskSuPolicy>,
+        watchSuApps: List<WatchSuApp>,
     ) -> Unit)? = null
 
     var onLspSnapshot: ((
@@ -208,6 +209,7 @@ class WatchHookBridgeRepository(
                                         version = m.optString("version", ""),
                                         enabled = m.optBoolean("enabled", true),
                                         pendingRemove = m.optBoolean("pendingRemove", false),
+                                        hasWebUi = m.optBoolean("hasWebUi", false),
                                     ),
                                 )
                             }
@@ -232,12 +234,33 @@ class WatchHookBridgeRepository(
                         }
                     }
                 }
+                val appsArr = pObj.optJSONArray("apps")
+                val apps = buildList {
+                    if (appsArr != null) {
+                        for (i in 0 until appsArr.length()) {
+                            val a = appsArr.optJSONObject(i) ?: continue
+                            val pkg = a.optString("p", "").trim()
+                            val uid = a.optInt("u", -1)
+                            if (pkg.isNotEmpty() && uid >= 0) {
+                                add(
+                                    WatchSuApp(
+                                        uid = uid,
+                                        packageName = pkg,
+                                        isSystem = a.optBoolean("s", false),
+                                        granted = a.optBoolean("g", false),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }.sortedWith(compareByDescending<WatchSuApp> { it.granted }.thenBy { it.isSystem }.thenBy { it.packageName })
                 onMagiskSnapshot?.invoke(
                     pObj.optString("magiskVersion", ""),
                     pObj.optBoolean("zygiskEnabled", false),
                     pObj.optBoolean("denylistEnabled", false),
                     modules,
                     policies,
+                    apps,
                 )
             }
         }

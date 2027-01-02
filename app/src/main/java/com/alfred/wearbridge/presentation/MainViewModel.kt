@@ -114,8 +114,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val keepAliveScheduler = container.keepAliveScheduler
     private val updateRepository = container.updateRepository.apply {
         bindPreferences(app)
-        watchHookBridgeRepository.onMagiskSnapshot = { ver, zygisk, denylist, modules, policies ->
-            watchAdbRepository.applyRemoteMagiskSnapshot(ver, zygisk, denylist, modules, policies)
+        watchHookBridgeRepository.onMagiskSnapshot = { ver, zygisk, denylist, modules, policies, apps ->
+            watchAdbRepository.applyRemoteMagiskSnapshot(ver, zygisk, denylist, modules, policies, apps)
         }
         watchHookBridgeRepository.onLspSnapshot = { installed, ver, modules ->
             watchAdbRepository.applyRemoteLspSnapshot(installed, ver, modules)
@@ -886,6 +886,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
+            is AppUiAction.OpenWatchMagiskWebUi -> runWatchAdbTask {
+                watchAdbRepository.stageModuleWebUi(action.moduleId)
+            }
+            AppUiAction.DismissWatchMagiskWebUi -> watchAdbRepository.dismissModuleWebUi()
 
             AppUiAction.PushWatchHookModule -> runWatchAdbTask {
                 val cfgJson = watchHookBridgeRepository.state.value.toConfigJson()
@@ -1170,6 +1174,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val mode = watchApkRepository.currentTransferMode()
         viewModelScope.launch {
+            if (watchAdbRepository.state.value.connected) {
+                val (ok, msg) = withContext(Dispatchers.IO) {
+                    watchAdbRepository.installWatchApkFile(
+                        apkFile = File(staged.stagedFilePath),
+                        label = staged.labelOrPackage,
+                    )
+                }
+                emitMessage(msg, isError = !ok)
+                if (ok) return@launch
+            }
             val result = withContext(Dispatchers.IO) {
                 watchApkRepository.pushStagedApk(staged = staged, mode = mode)
             }

@@ -1126,7 +1126,10 @@ class WatchAdbRepository(
                             val item = arr.opt(i)
                             val pkgName = when (item) {
                                 is String -> item.substringBefore('/').trim()
-                                is org.json.JSONObject -> item.optString("PACKAGE", item.optString("packageName", "")).substringBefore('/').trim()
+                                is org.json.JSONObject -> item.optString(
+                                    "APP_PACKAGE",
+                                    item.optString("PACKAGE", item.optString("packageName", "")),
+                                ).substringBefore('/').trim()
                                 else -> ""
                             }
                             if (pkgName.isNotEmpty()) add(pkgName)
@@ -1153,7 +1156,7 @@ class WatchAdbRepository(
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
                         val m = arr.optJSONObject(i) ?: continue
-                        val pkg = m.optString("PACKAGE", "").trim()
+                        val pkg = m.optString("PACKAGE", m.optString("APP_PACKAGE", "")).trim()
                         val uid = m.optInt("UID", i)
                         val statusStr = m.optString("STATUS", "").lowercase()
                         if (pkg.isNotEmpty()) {
@@ -1417,7 +1420,14 @@ class WatchAdbRepository(
     fun pushAndEnableWatchHookModule(configJson: String): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         val ctx = appContext ?: return false to "Application context unavailable"
-        _state.update { it.copy(busy = true, statusText = "Extracting bundled WatchHook LSPosed module…") }
+        _state.update {
+            it.copy(
+                busy = true,
+                installProgress = 0.2f,
+                installProgressLabel = "Extracting bundled WatchHook APK…",
+                statusText = "Extracting bundled WatchHook LSPosed module…",
+            )
+        }
         val tempApk = File(ctx.cacheDir, "wearbridge-watchhook.apk")
         return try {
             val bytes = ctx.assets.open("watchhook/wearbridge-watchhook.apk").use { input ->
@@ -1425,21 +1435,42 @@ class WatchAdbRepository(
             }
             if (bytes <= 0L || !tempApk.isFile) {
                 val msg = "Bundled WatchHook APK missing from assets"
-                _state.update { it.copy(busy = false, statusText = msg) }
+                _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
                 return false to msg
             }
 
-            _state.update { it.copy(statusText = "Installing WatchHook module on $serial…") }
+            _state.update {
+                it.copy(
+                    installProgress = 0.55f,
+                    installProgressLabel = "Installing WatchHook APK on $serial…",
+                    statusText = "Installing WatchHook module on $serial…",
+                )
+            }
             val installRes = shell.exec(
                 "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} install -r -d ${shellQuote(tempApk.absolutePath)}",
                 timeoutSec = 60L,
             )
             if (!installRes.ok) {
                 val msg = "WatchHook APK install failed: ${installRes.text}"
-                _state.update { it.copy(busy = false, statusText = msg, lastOutput = installRes.text) }
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        installProgress = null,
+                        installProgressLabel = "",
+                        statusText = msg,
+                        lastOutput = installRes.text,
+                    )
+                }
                 return false to msg
             }
 
+            _state.update {
+                it.copy(
+                    installProgress = 0.8f,
+                    installProgressLabel = "Granting su & LSPosed scope…",
+                    statusText = "Configuring WatchHook su & LSPosed scope…",
+                )
+            }
             grantWatchMagiskSuByPackage(WATCHHOOK_PKG, grant = true)
 
             val safeJson = shellQuote(configJson)
@@ -1474,11 +1505,19 @@ class WatchAdbRepository(
                 lspdPresent -> "WatchHook installed & su granted — enable it in watch LSPosed Manager & reboot"
                 else -> "WatchHook installed & su granted — install Zygisk-LSPosed in Magisk Manager for hooks"
             }
-            _state.update { it.copy(busy = false, statusText = summary, lastOutput = "${installRes.text}\n${setupRes.text}") }
+            _state.update {
+                it.copy(
+                    busy = false,
+                    installProgress = null,
+                    installProgressLabel = "",
+                    statusText = summary,
+                    lastOutput = "${installRes.text}\n${setupRes.text}",
+                )
+            }
             true to summary
         } catch (t: Throwable) {
             val msg = "Push WatchHook failed: ${t.message ?: t.javaClass.simpleName}"
-            _state.update { it.copy(busy = false, statusText = msg) }
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
             false to msg
         } finally {
             tempApk.delete()

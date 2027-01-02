@@ -478,7 +478,10 @@ object WatchHookActionExecutor {
                             val item = arr.opt(i)
                             val pkgName = when (item) {
                                 is String -> item.substringBefore('/').trim()
-                                is JSONObject -> item.optString("PACKAGE", item.optString("packageName", "")).substringBefore('/').trim()
+                                is JSONObject -> item.optString(
+                                    "APP_PACKAGE",
+                                    item.optString("PACKAGE", item.optString("packageName", "")),
+                                ).substringBefore('/').trim()
                                 else -> ""
                             }
                             if (pkgName.isNotEmpty()) add(pkgName)
@@ -503,7 +506,7 @@ object WatchHookActionExecutor {
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val m = arr.optJSONObject(i) ?: continue
-                    val pkg = m.optString("PACKAGE", "").trim()
+                    val pkg = m.optString("PACKAGE", m.optString("APP_PACKAGE", "")).trim()
                     val uid = m.optInt("UID", i)
                     val enabled = m.optString("STATUS", "").equals("enabled", ignoreCase = true)
                     if (pkg.isNotEmpty()) {

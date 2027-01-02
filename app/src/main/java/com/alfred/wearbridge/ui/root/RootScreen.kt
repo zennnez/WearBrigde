@@ -48,6 +48,9 @@ import com.alfred.wearbridge.WearBridgeApp
 import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.presentation.AppUiAction
 import com.alfred.wearbridge.presentation.AppUiState
+import com.alfred.wearbridge.service.WearBridgeNotificationListenerService
+import com.alfred.wearbridge.ui.components.BridgeSwitchRow
+import com.alfred.wearbridge.ui.extensions.WatchApkInstallCard
 import com.alfred.wearbridge.ui.components.ActionChip
 import com.alfred.wearbridge.ui.components.BridgeActionRow
 import com.alfred.wearbridge.ui.components.CardDivider
@@ -311,6 +314,53 @@ fun RootScreen(
                         }
                     }
                 }
+            }
+        }
+
+        item(key = "watch_notifications_sync") {
+            val notifCtx = LocalContext.current
+            val notifAccessGranted = WearBridgeNotificationListenerService.isPermissionGranted(notifCtx)
+            Column {
+                SectionHeader(title = "Notifications Sync")
+                Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+                SurfaceCard {
+                    BridgeSwitchRow(
+                        title = "Sync Phone Notifications to Watch",
+                        summary = if (watchHook.mirrorPhoneNotifications) {
+                            if (notifAccessGranted) {
+                                "Forwarding phone notifications to Watch notification shade with quick-reply"
+                            } else {
+                                "Grant Notification Access below to forward notifications"
+                            }
+                        } else {
+                            "Paused — phone notifications will not sync to watch"
+                        },
+                        checked = watchHook.mirrorPhoneNotifications,
+                        onCheckedChange = { enabled ->
+                            onAction(AppUiAction.ToggleWatchHookSetting("mirrorPhoneNotifications", enabled))
+                        },
+                    )
+                    if (!notifAccessGranted) {
+                        CardDivider()
+                        BridgeActionRow(
+                            title = "Grant Notification Access",
+                            summary = "Required for WearBridge to read and forward phone notifications",
+                            summaryMaxLines = 2,
+                            onClick = { onAction(AppUiAction.GrantNotificationListenerAccess) },
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "watch_apk_installer") {
+            Column {
+                SectionHeader(title = "ADB-Free Watch App Installer")
+                Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+                WatchApkInstallCard(
+                    state = state,
+                    onAction = onAction,
+                )
             }
         }
 

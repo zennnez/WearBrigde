@@ -420,15 +420,6 @@ fun CompanionToolsSection(
                 )
             }
         }
-
-        Column {
-            SectionHeader(title = "ADB-Free Watch App Installer")
-            Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
-            WatchApkInstallCard(
-                state = state,
-                onAction = onAction,
-            )
-        }
     }
 
     VoiceRecorderExportDirDialog(

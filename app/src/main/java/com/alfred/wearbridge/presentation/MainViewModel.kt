@@ -1397,12 +1397,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val (ok, msg) = withContext(Dispatchers.IO) {
                     val f = File(staged.stagedFilePath)
                     val tid = System.currentTimeMillis().toString()
-                    watchHookBridgeRepository.streamFileOverChannel(
-                        channelPath = "${WatchHookBridgeRepository.PATH_CH_APK}$tid",
-                        openInputStream = { f.inputStream() },
-                        totalBytes = f.length(),
-                        onProgress = { frac, lbl -> watchAdbRepository.setInstallProgress(frac, lbl) },
-                    )
+                    try {
+                        watchHookBridgeRepository.streamFileOverChannel(
+                            channelPath = "${WatchHookBridgeRepository.PATH_CH_APK}$tid",
+                            openInputStream = { f.inputStream() },
+                            totalBytes = f.length(),
+                            onProgress = { frac, lbl -> watchAdbRepository.setInstallProgress(frac, lbl) },
+                        )
+                    } finally {
+                        watchAdbRepository.setInstallProgress(null, "")
+                    }
                 }
                 emitMessage(msg, isError = !ok)
                 if (ok) return@launch

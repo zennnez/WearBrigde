@@ -46,8 +46,9 @@ object WatchHookNotifManager {
     const val EXTRA_NOTIFY_INT_ID = "notify_int_id"
     const val KEY_REPLY_TEXT = "wb_reply_text"
 
-    private const val CHANNEL_MSG = "wb_phone_msg"
-    private const val CHANNEL_DEFAULT = "wb_phone_default"
+    private const val CHANNEL_MSG = "wb_phone_msg_v2"
+    private const val CHANNEL_DEFAULT = "wb_phone_default_v2"
+    private const val NOTIF_TAG = "wb_phone"
     private val recentInbox = CopyOnWriteArrayList<MirroredNotif>()
     @Volatile
     var lastPhoneNodeId: String = ""
@@ -116,6 +117,7 @@ object WatchHookNotifManager {
         if (id.isEmpty()) return
         recentInbox.removeAll { it.id == id }
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        nm.cancel(NOTIF_TAG, id.hashCode())
         nm.cancel(id.hashCode())
     }
 
@@ -153,6 +155,7 @@ object WatchHookNotifManager {
         if (op == "dismiss" || op == "reply") {
             recentInbox.removeAll { it.id == notifId }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIF_TAG, notifId.hashCode())
             nm?.cancel(notifId.hashCode())
         }
     }
@@ -162,19 +165,30 @@ object WatchHookNotifManager {
         val high = item.category == "msg" || item.category == "call" || item.category == "alarm"
         val channelId = if (high) CHANNEL_MSG else CHANNEL_DEFAULT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val vib = longArrayOf(0L, 180L, 80L, 180L)
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_MSG,
                     "Phone Messages & Calls",
                     NotificationManager.IMPORTANCE_HIGH,
-                ),
+                ).apply {
+                    enableVibration(true)
+                    vibrationPattern = vib
+                    setShowBadge(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
             )
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_DEFAULT,
                     "Phone Notifications",
-                    NotificationManager.IMPORTANCE_DEFAULT,
-                ),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    enableVibration(true)
+                    vibrationPattern = vib
+                    setShowBadge(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                },
             )
         }
 
@@ -204,17 +218,29 @@ object WatchHookNotifManager {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
+        val notifCategory = when (item.category) {
+            "call" -> Notification.CATEGORY_CALL
+            "alarm" -> Notification.CATEGORY_ALARM
+            else -> Notification.CATEGORY_MESSAGE
+        }
         builder
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle("${item.appName} · ${item.title}")
             .setContentText(item.text.ifBlank { item.title })
             .setStyle(Notification.BigTextStyle().bigText(item.text.ifBlank { item.title }))
             .setSubText(item.appName)
+            .setCategory(notifCategory)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setLocalOnly(true)
+            .setDefaults(Notification.DEFAULT_ALL)
             .setWhen(item.ts)
             .setShowWhen(true)
             .setContentIntent(openIntent)
             .setDeleteIntent(dismissIntent)
             .setAutoCancel(true)
+            .extend(Notification.WearableExtender())
+        @Suppress("DEPRECATION")
+        builder.setPriority(Notification.PRIORITY_HIGH)
 
         for (act in item.actions.take(3)) {
             val reqCode = intId xor (act.index + 0x2000)
@@ -260,6 +286,6 @@ object WatchHookNotifManager {
             }
         }
 
-        runCatching { nm.notify(intId, builder.build()) }
+        runCatching { nm.notify(NOTIF_TAG, intId, builder.build()) }
     }
 }

@@ -828,15 +828,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         appCtx.contentResolver.openAssetFileDescriptor(action.uri, "r")?.use { it.length } ?: -1L
                     }.getOrDefault(-1L)
                     val tid = System.currentTimeMillis().toString()
-                    watchHookBridgeRepository.streamFileOverChannel(
-                        channelPath = "${WatchHookBridgeRepository.PATH_CH_MODULE}$tid",
-                        openInputStream = {
-                            appCtx.contentResolver.openInputStream(action.uri)
-                                ?: throw IllegalStateException("Cannot open module zip")
-                        },
-                        totalBytes = totalBytes,
-                        onProgress = { frac, lbl -> watchAdbRepository.setInstallProgress(frac, lbl) },
-                    )
+                    try {
+                        watchHookBridgeRepository.streamFileOverChannel(
+                            channelPath = "${WatchHookBridgeRepository.PATH_CH_MODULE}$tid",
+                            openInputStream = {
+                                appCtx.contentResolver.openInputStream(action.uri)
+                                    ?: throw IllegalStateException("Cannot open module zip")
+                            },
+                            totalBytes = totalBytes,
+                            onProgress = { frac, lbl ->
+                                watchAdbRepository.setInstallProgress(
+                                    frac,
+                                    lbl,
+                                    com.alfred.wearbridge.data.watchlink.WatchInstallKind.MAGISK_MODULE,
+                                )
+                            },
+                        )
+                    } finally {
+                        watchAdbRepository.setInstallProgress(null, "")
+                    }
                 }
             }
             AppUiAction.RefreshWatchMagiskState -> runWatchAdbTask {
@@ -1027,6 +1037,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     watchHookBridgeRepository.sendCommandOverDataLayer("OPTIMIZE_WATCH")
                 }
             }
+            AppUiAction.ClearWatchAdbOutput -> watchAdbRepository.clearLastOutput()
             AppUiAction.RefreshWatchInstalledPackages -> runWatchAdbTask {
                 if (watchAdbRepository.state.value.connected) {
                     val pkgs = watchAdbRepository.refreshInstalledWatchPackages()
@@ -1334,6 +1345,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _stagingWatchApk.value = true
+        watchApkRepository.clearOutcomeForNewSelection()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 watchApkRepository.stageApkFromUri(uri)
@@ -1356,19 +1368,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _stagedWatchApk.value = null
         watchApkTimeoutJob?.cancel()
         watchApkTimeoutJob = null
+        watchApkRepository.clearOutcomeForNewSelection()
         viewModelScope.launch(Dispatchers.IO) {
             watchApkRepository.clearStagedCache()
-        }
-        if (watchApkRepository.currentStatus().stage == WatchApkPushStage.SENDING) {
-            watchApkRepository.recordPluginResult(
-                stage = WatchApkPushStage.IDLE,
-                success = null,
-                transport = WatchApkTransport.UNKNOWN,
-                appName = null,
-                packageName = null,
-                fileName = null,
-                detail = "Cancelled waiting; you can select and push again",
-            )
         }
     }
 
@@ -1382,6 +1384,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val mode = watchApkRepository.currentTransferMode()
+        watchApkRepository.clearOutcomeForNewSelection()
         viewModelScope.launch {
             if (watchAdbRepository.state.value.connected) {
                 val (ok, msg) = withContext(Dispatchers.IO) {
@@ -1390,6 +1393,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         label = staged.labelOrPackage,
                     )
                 }
+                watchApkRepository.recordPluginResult(
+                    stage = if (ok) WatchApkPushStage.SENT else WatchApkPushStage.FAILED,
+                    success = ok,
+                    transport = WatchApkTransport.UNKNOWN,
+                    appName = staged.displayName,
+                    packageName = staged.packageName,
+                    fileName = staged.stagedFileName,
+                    detail = msg,
+                )
                 emitMessage(msg, isError = !ok)
                 if (ok) return@launch
             }
@@ -1402,12 +1414,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             channelPath = "${WatchHookBridgeRepository.PATH_CH_APK}$tid",
                             openInputStream = { f.inputStream() },
                             totalBytes = f.length(),
-                            onProgress = { frac, lbl -> watchAdbRepository.setInstallProgress(frac, lbl) },
+                            onProgress = { frac, lbl ->
+                                watchAdbRepository.setInstallProgress(
+                                    frac,
+                                    lbl,
+                                    com.alfred.wearbridge.data.watchlink.WatchInstallKind.APK,
+                                )
+                            },
                         )
                     } finally {
                         watchAdbRepository.setInstallProgress(null, "")
                     }
                 }
+                watchApkRepository.recordPluginResult(
+                    stage = if (ok) WatchApkPushStage.SENT else WatchApkPushStage.FAILED,
+                    success = ok,
+                    transport = WatchApkTransport.BLUETOOTH,
+                    appName = staged.displayName,
+                    packageName = staged.packageName,
+                    fileName = staged.stagedFileName,
+                    detail = msg,
+                )
                 emitMessage(msg, isError = !ok)
                 if (ok) return@launch
             }

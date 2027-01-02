@@ -100,10 +100,6 @@ fun WatchPluginToolkitSections(
     var showPermDialog by remember { mutableStateOf(false) }
     var showGestureDialog by remember { mutableStateOf(false) }
     var showBgSuppressDialog by remember { mutableStateOf(false) }
-    var showDebloatPresetsDialog by remember { mutableStateOf(false) }
-    var showAdbConnectDialog by remember { mutableStateOf(false) }
-    var showAdbShellDialog by remember { mutableStateOf(false) }
-    var showCustomLauncherDialog by remember { mutableStateOf(false) }
 
     val silentApkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -409,11 +405,6 @@ fun WatchPluginToolkitSections(
                     text = "Manage Package",
                     enabled = canSend,
                     onClick = { showPkgDialog = true },
-                )
-                ToolkitCommandChip(
-                    text = "UAD / GitHub Presets",
-                    enabled = true,
-                    onClick = { showDebloatPresetsDialog = true },
                 )
             }
         }
@@ -871,130 +862,7 @@ fun WatchPluginToolkitSections(
             }
         }
 
-        // =====================================================================
-        // Accordion 5: Wireless ADB & Watch Automation (Direct Watch Commands)
-        // =====================================================================
-        val adb = state.watchAdb
-        val canWatchAutomation = canSend || adbReady
-        CollapsibleSectionCard(
-            title = "Wireless ADB & Watch Automation",
-            subtitle = if (adb.connected) {
-                "Connected: ${adb.watchModel.ifBlank { adb.endpoint }} · ${adb.firmwareDisplayId}"
-            } else {
-                "Run Watch4/LibreWrist/Wallet/Debloat commands over Wi-Fi ADB or WatchLink"
-            },
-            icon = WearBridgeIcons.WatchTerminal,
-            iconTint = colors.primary,
-            iconContainer = colors.primaryContainer,
-            initiallyExpanded = false,
-        ) {
-            ToolkitSubBlock(
-                title = "Wireless ADB Connection",
-                subtitle = adb.statusText,
-            ) {
-                ToolkitCommandChip(
-                    text = "Discover / Refresh",
-                    enabled = !adb.busy,
-                    onClick = { onAction(AppUiAction.RefreshWatchAdb) },
-                )
-                ToolkitCommandChip(
-                    text = if (adb.connected) "Reconnect ADB" else "Pair / Connect IP",
-                    enabled = !adb.busy,
-                    onClick = { showAdbConnectDialog = true },
-                )
-                for (ep in adb.discoveredEndpoints) {
-                    ToolkitCommandChip(
-                        text = "Connect $ep",
-                        enabled = !adb.busy,
-                        onClick = { onAction(AppUiAction.ConnectWatchAdb(endpoint = ep)) },
-                    )
-                }
-            }
-
-            if (adb.connected) {
-                Text(
-                    text = "Model: ${adb.watchModel.ifBlank { "-" }} · Build: ${adb.firmwareDisplayId.ifBlank { "-" }} · CSC: ${adb.cscSalesCode.ifBlank { "-" }} · Root: ${if (adb.watchRootActive) "Magisk Active" else "No"}",
-                    style = WearBridgeTheme.typography.monoMeta,
-                    color = colors.inkSecondary,
-                )
-            }
-
-            CardDivider()
-
-            ToolkitSubBlock(
-                title = "Automated Watch Provisioning (WatchLink or ADB)",
-                subtitle = "Automates Health Platform Dev Mode, ADB Keeper, Google Wallet & LibreWrist SHM",
-            ) {
-                ToolkitCommandChip(
-                    text = "Health Platform Dev + ADB Keeper",
-                    enabled = canWatchAutomation,
-                    onClick = { onAction(AppUiAction.SetupWatchDevAndHealthPlatform) },
-                )
-                ToolkitCommandChip(
-                    text = "Setup Google Wallet + NFC",
-                    enabled = canWatchAutomation,
-                    onClick = { onAction(AppUiAction.SetupWatchGoogleWallet) },
-                )
-                ToolkitCommandChip(
-                    text = "Disable Stock Watch SHM",
-                    enabled = canWatchAutomation,
-                    onClick = { onAction(AppUiAction.ToggleStockWatchShm(disableForLibreWrist = true)) },
-                )
-                ToolkitCommandChip(
-                    text = "Enable Stock Watch SHM",
-                    enabled = canWatchAutomation,
-                    onClick = { onAction(AppUiAction.ToggleStockWatchShm(disableForLibreWrist = false)) },
-                )
-                ToolkitCommandChip(
-                    text = "Run Watch Shell Command",
-                    enabled = canWatchAutomation,
-                    onClick = { showAdbShellDialog = true },
-                )
-                ToolkitCommandChip(
-                    text = "Check Watch4 Root",
-                    enabled = adb.connected && !adb.busy,
-                    onClick = { onAction(AppUiAction.CheckWatch4RootReadiness) },
-                )
-                ToolkitCommandChip(
-                    text = "Patch boot.img (Watch)",
-                    enabled = adb.connected && !adb.busy,
-                    onClick = { onAction(AppUiAction.PatchWatchBootOnWatch) },
-                )
-                ToolkitCommandChip(
-                    text = "Run DirtyFrag Exploit",
-                    enabled = adb.connected && !adb.busy,
-                    onClick = { onAction(AppUiAction.RunWatchDirtyFragExploit) },
-                )
-                ToolkitCommandChip(
-                    text = "Install Magisk APK",
-                    enabled = adb.connected && !adb.busy,
-                    onClick = { onAction(AppUiAction.InstallWatchMagiskApk) },
-                )
-                ToolkitCommandChip(
-                    text = "Custom Home Launcher",
-                    enabled = canWatchAutomation,
-                    onClick = { showCustomLauncherDialog = true },
-                )
-                ToolkitCommandChip(
-                    text = "Reboot Watch",
-                    enabled = canWatchAutomation,
-                    onClick = { onAction(AppUiAction.RebootWatchAdb) },
-                )
-            }
-
-            if (adb.lastOutput.isNotBlank()) {
-                Text(
-                    text = adb.lastOutput.lines().takeLast(6).joinToString("\n"),
-                    style = WearBridgeTheme.typography.monoMeta,
-                    color = colors.inkSecondary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(WearBridgeTokens.ChipShape)
-                        .background(colors.well)
-                        .padding(10.dp),
-                )
-            }
-        }
+        // End of Accordions 1-4 (ADB/Root automation & logs live in Root tab)
     }
 
     // Confirm Dialog for sensitive actions
@@ -1021,72 +889,6 @@ fun WatchPluginToolkitSections(
         onExecute = { action, pkg ->
             showPkgDialog = false
             dispatch(WatchPluginCommand.PACKAGE_MANAGE, argsObj("action" to action, "pkg" to pkg))
-        },
-    )
-
-    // Dialog 1b: UAD / GitHub Watch Debloat Presets (Batch WatchLink + Wireless ADB + Script Copy)
-    DebloatPresetsDialog(
-        show = showDebloatPresetsDialog,
-        canSendWatchLink = watchPluginReady || watchHookReady,
-        adbConnected = adbReady,
-        installedPackages = state.watchAdb.installedWatchPackages,
-        onRefreshInstalled = { onAction(AppUiAction.RefreshWatchInstalledPackages) },
-        onDismiss = { showDebloatPresetsDialog = false },
-        onRunPackageAction = { action, pkg, _ ->
-            onAction(
-                AppUiAction.RunWatchPluginCommand(
-                    WatchPluginCommand.PACKAGE_MANAGE,
-                    argsObj("action" to action, "pkg" to pkg),
-                ),
-            )
-        },
-        onRunBatchPreset = { presetId, restore, preferAdb ->
-            showDebloatPresetsDialog = false
-            onAction(AppUiAction.RunWatchDebloatPreset(presetId = presetId, restore = restore, preferAdb = preferAdb))
-        },
-    )
-
-    AdbConnectDialog(
-        show = showAdbConnectDialog,
-        initialEndpoint = state.watchAdb.endpoint,
-        initialPairEndpoint = state.watchAdb.pairEndpoint,
-        initialPairCode = state.watchAdb.pairCode,
-        onDismiss = { showAdbConnectDialog = false },
-        onConnect = { ep, pairEp, pairCode ->
-            showAdbConnectDialog = false
-            onAction(AppUiAction.ConnectWatchAdb(endpoint = ep, pairEndpoint = pairEp, pairCode = pairCode))
-        },
-    )
-
-    AdbShellDialog(
-        show = showAdbShellDialog,
-        watchRootActive = state.watchAdb.watchRootActive,
-        onDismiss = { showAdbShellDialog = false },
-        onRun = { cmd, asRoot ->
-            showAdbShellDialog = false
-            onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = asRoot))
-        },
-    )
-
-    CustomHomeLauncherDialog(
-        show = showCustomLauncherDialog,
-        adbConnected = state.watchAdb.connected && !state.watchAdb.busy,
-        onDismiss = { showCustomLauncherDialog = false },
-        onInspectHome = {
-            showCustomLauncherDialog = false
-            onAction(AppUiAction.InspectWatchHomeLauncher)
-        },
-        onSetHome = { target ->
-            showCustomLauncherDialog = false
-            onAction(AppUiAction.SetWatchHomeLauncher(target))
-        },
-        onDumpPackages = {
-            showCustomLauncherDialog = false
-            onAction(AppUiAction.DumpWatchPackages)
-        },
-        onOpenHomeSettings = {
-            showCustomLauncherDialog = false
-            onAction(AppUiAction.RunWatchAdbCommand("am start -a android.settings.HOME_SETTINGS", asRoot = false))
         },
     )
 

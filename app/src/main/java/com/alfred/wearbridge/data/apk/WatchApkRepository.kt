@@ -262,6 +262,14 @@ class WatchApkRepository(
         )
     }
 
+    /** Clears previous push status/log when the user picks or clears an APK selection. */
+    fun clearOutcomeForNewSelection() {
+        synchronized(dispatchLock) {
+            activeDispatch = null
+            saveStatus(WatchApkPushStatus())
+        }
+    }
+
     /** Removes any locally staged APK cache files. */
     fun clearStagedCache() {
         val ctx = context?.applicationContext ?: return

@@ -73,6 +73,13 @@ data class WatchPaymentSnapshot(
 )
 
 /** Live status of the phone-to-watch Wireless ADB automation channel. */
+enum class WatchInstallKind {
+    NONE,
+    APK,
+    MAGISK_MODULE,
+    ROOT_TASK,
+}
+
 data class WatchAdbState(
     val adbAvailable: Boolean = false,
     val adbPath: String? = null,
@@ -103,6 +110,7 @@ data class WatchAdbState(
     val installedWatchPackages: Set<String> = emptySet(),
     val installProgress: Float? = null,
     val installProgressLabel: String = "",
+    val installKind: WatchInstallKind = WatchInstallKind.NONE,
     val busy: Boolean = false,
     val statusText: String = "Idle (Wireless ADB optional if WatchLink is active)",
     val lastOutput: String = "",
@@ -1003,6 +1011,7 @@ class WatchAdbRepository(
                 busy = true,
                 installProgress = 0.25f,
                 installProgressLabel = "Installing Magisk APK on $serial…",
+                installKind = WatchInstallKind.ROOT_TASK,
                 statusText = "Installing Magisk & ADB Keeper APKs on watch…",
             )
         }
@@ -1013,7 +1022,7 @@ class WatchAdbRepository(
         val apkPath = findApk.text.lines().firstOrNull()?.trim().orEmpty()
         if (!findApk.ok || apkPath.isBlank()) {
             val msg = "No Magisk*.apk found in $WATCH_ROOT_DIR"
-            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", installKind = WatchInstallKind.NONE, statusText = msg) }
             return false to msg
         }
         val cmds = buildString {
@@ -1031,7 +1040,7 @@ class WatchAdbRepository(
         }
         val res = shell.exec(cmds, timeoutSec = 60L)
         val summary = if (res.ok) "Installed Magisk APK (& ADB Keeper if present) on $serial" else "Magisk APK install failed"
-        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = summary, lastOutput = res.text) }
+        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", installKind = WatchInstallKind.NONE, statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
     }
 
@@ -1044,6 +1053,7 @@ class WatchAdbRepository(
                 busy = true,
                 installProgress = 0.35f,
                 installProgressLabel = "Installing $label via ADB…",
+                installKind = WatchInstallKind.APK,
                 statusText = "Installing $label on $serial…",
             )
         }
@@ -1052,7 +1062,7 @@ class WatchAdbRepository(
             timeoutSec = 90L,
         )
         if (!installRes.ok) {
-            _state.update { it.copy(installProgress = 0.7f, installProgressLabel = "Retrying $label via Watch Root…") }
+            _state.update { it.copy(installProgress = 0.7f, installProgressLabel = "Retrying $label via Watch Root…", installKind = WatchInstallKind.APK) }
             val remoteTmp = "/data/local/tmp/wearbridge-watch-app.apk"
             val rootCmd = "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote(apkFile.absolutePath)} $remoteTmp && " +
                 "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell " +
@@ -1064,17 +1074,27 @@ class WatchAdbRepository(
         }
         val ok = installRes.ok
         val summary = if (ok) "Installed $label on $serial" else "APK install failed: ${installRes.text}"
-        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = summary, lastOutput = installRes.text) }
+        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", installKind = WatchInstallKind.NONE, statusText = summary, lastOutput = installRes.text) }
         return ok to summary
     }
 
+    /** Clears the displayed Watch ADB / Root command log output. */
+    fun clearLastOutput() {
+        _state.update { it.copy(lastOutput = "") }
+    }
+
     /** Updates install progress banner for BT or ADB installs. */
-    fun setInstallProgress(progress: Float?, label: String) {
+    fun setInstallProgress(
+        progress: Float?,
+        label: String,
+        kind: WatchInstallKind = if (progress == null) WatchInstallKind.NONE else WatchInstallKind.APK,
+    ) {
         _state.update {
             it.copy(
                 busy = progress != null,
                 installProgress = progress,
                 installProgressLabel = label,
+                installKind = if (progress == null) WatchInstallKind.NONE else kind,
                 statusText = if (label.isNotBlank()) label else it.statusText,
             )
         }
@@ -1089,6 +1109,7 @@ class WatchAdbRepository(
                 busy = true,
                 installProgress = 0.08f,
                 installProgressLabel = "Staging Magisk module .zip…",
+                installKind = WatchInstallKind.MAGISK_MODULE,
                 statusText = "Staging Magisk module .zip for $serial…",
             )
         }
@@ -1124,13 +1145,13 @@ class WatchAdbRepository(
             } ?: 0L
             if (copied <= 0L || !tempZip.isFile) {
                 val msg = "Selected Magisk module .zip could not be read"
-                _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
+                _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", installKind = WatchInstallKind.NONE, statusText = msg) }
                 return false to msg
             }
             installWatchMagiskModuleFile(adbBin, serial, tempZip)
         } catch (e: Exception) {
             val msg = "Magisk module install failed: ${e.message ?: "unknown error"}"
-            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", installKind = WatchInstallKind.NONE, statusText = msg) }
             false to msg
         } finally {
             tempZip.delete()
@@ -1174,6 +1195,7 @@ class WatchAdbRepository(
                 busy = true,
                 installProgress = 0.05f,
                 installProgressLabel = "Connecting to download $label…",
+                installKind = WatchInstallKind.MAGISK_MODULE,
                 statusText = "Downloading $label…",
             )
         }
@@ -1215,13 +1237,14 @@ class WatchAdbRepository(
                 it.copy(
                     installProgress = 0.8f,
                     installProgressLabel = "Pushing & installing $label on $serial…",
+                    installKind = WatchInstallKind.MAGISK_MODULE,
                     statusText = "Installing $label on $serial…",
                 )
             }
             installWatchMagiskModuleFile(adbBin, serial, tempZip)
         } catch (t: Throwable) {
             val msg = "$label install failed: ${t.message ?: t.javaClass.simpleName}"
-            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", installKind = WatchInstallKind.NONE, statusText = msg) }
             false to msg
         } finally {
             tempZip.delete()
@@ -1234,6 +1257,7 @@ class WatchAdbRepository(
             it.copy(
                 installProgress = 0.6f,
                 installProgressLabel = "Pushing ${zipFile.name} (${zipFile.length() / 1024} KB) to $serial…",
+                installKind = WatchInstallKind.MAGISK_MODULE,
                 statusText = "Pushing Magisk module to $serial…",
             )
         }
@@ -1243,13 +1267,14 @@ class WatchAdbRepository(
         )
         if (!pushRes.ok) {
             val msg = "Push module failed: ${pushRes.text}"
-            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg, lastOutput = pushRes.text) }
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", installKind = WatchInstallKind.NONE, statusText = msg, lastOutput = pushRes.text) }
             return false to msg
         }
         _state.update {
             it.copy(
                 installProgress = 0.85f,
                 installProgressLabel = "Installing via magisk --install-module…",
+                installKind = WatchInstallKind.MAGISK_MODULE,
                 statusText = "Running magisk --install-module on $serial…",
             )
         }
@@ -1263,7 +1288,7 @@ class WatchAdbRepository(
         } else {
             "Magisk module install failed${if (detail.isNotBlank()) ": $detail" else ""}"
         }
-        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = summary, lastOutput = res.text) }
+        _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", installKind = WatchInstallKind.NONE, statusText = summary, lastOutput = res.text) }
         return res.ok to summary
     }
 
@@ -1275,6 +1300,7 @@ class WatchAdbRepository(
                 busy = true,
                 installProgress = 0.35f,
                 installProgressLabel = "Optimizing watch performance, Doze & telemetry…",
+                installKind = WatchInstallKind.ROOT_TASK,
                 statusText = "Optimizing watch ($serial)…",
             )
         }

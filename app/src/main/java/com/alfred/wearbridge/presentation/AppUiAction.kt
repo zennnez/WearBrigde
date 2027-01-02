@@ -162,6 +162,7 @@ sealed interface AppUiAction {
     data object DismissWatchMagiskWebUi : AppUiAction
     data class SetWatchSuFilter(val filter: String, val showSystem: Boolean) : AppUiAction
     data object OptimizeWatch : AppUiAction
+    data object ClearWatchAdbOutput : AppUiAction
     data object RefreshWatchInstalledPackages : AppUiAction
     data object SyncWatchAppIcons : AppUiAction
     data object GrantNotificationListenerAccess : AppUiAction

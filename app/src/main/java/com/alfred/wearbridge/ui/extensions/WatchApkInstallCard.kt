@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alfred.wearbridge.core.apk.WatchApkPushStage
@@ -70,8 +68,10 @@ fun WatchApkInstallCard(
     val type = WearBridgeTheme.typography
     val apkState = state.watchApkInstall
     val staged = apkState.stagedApk
-    val isBusy = apkState.isBusy
-    val isSending = apkState.stage == WatchApkPushStage.SENDING
+    val isApkAdbProgress = state.watchAdb.installKind == com.alfred.wearbridge.data.watchlink.WatchInstallKind.APK &&
+        (state.watchAdb.busy || state.watchAdb.installProgress != null)
+    val isBusy = apkState.isBusy || isApkAdbProgress
+    val isSending = apkState.stage == WatchApkPushStage.SENDING || isApkAdbProgress
 
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -182,63 +182,6 @@ fun WatchApkInstallCard(
                 }
             }
 
-            val installProgress = state.watchAdb.installProgress
-            val installLabel = state.watchAdb.installProgressLabel
-            if (isBusy || installProgress != null) {
-                TonalWell(
-                    cornerRadius = WearBridgeTokens.WellRadius,
-                    containerColor = colors.well,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        InfiniteProgressIndicator(modifier = Modifier.size(14.dp))
-                        Text(
-                            text = installLabel.ifBlank {
-                                when {
-                                    apkState.isStaging -> "Parsing APK…"
-                                    isSending -> "Pushing & installing on watch…"
-                                    else -> "Installing on watch…"
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            style = type.caption,
-                            color = colors.inkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (installProgress != null) {
-                            Text(
-                                text = "${(installProgress * 100).toInt().coerceIn(0, 100)}%",
-                                style = type.monoMeta,
-                                color = colors.primary,
-                            )
-                        }
-                    }
-                    if (installProgress != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(WearBridgeTokens.PillShape)
-                                .background(colors.gaugeTrack),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(installProgress.coerceIn(0f, 1f))
-                                    .fillMaxHeight()
-                                    .clip(WearBridgeTokens.PillShape)
-                                    .background(colors.primary),
-                            )
-                        }
-                    }
-                }
-            }
-
             val resultText = apkState.lastResultText
             if (resultText != null) {
                 val statusTint = when {
@@ -309,7 +252,7 @@ fun WatchApkInstallCard(
                     )
                 }
 
-                if (isBusy) {
+                if (apkState.isStaging || (apkState.stage == WatchApkPushStage.SENDING && !isApkAdbProgress)) {
                     InfiniteProgressIndicator(modifier = Modifier.size(16.dp))
                 }
             }

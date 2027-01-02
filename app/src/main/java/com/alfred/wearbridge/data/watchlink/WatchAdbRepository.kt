@@ -703,15 +703,7 @@ class WatchAdbRepository(
                 return false to msg
             }
             _state.update { it.copy(statusText = "Installing Magisk module on $serial…") }
-            val remoteZip = "/data/local/tmp/watch_magisk_module.zip"
-            val cmds = buildString {
-                append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote(tempZip.absolutePath)} $remoteZip && ")
-                append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"magisk --install-module $remoteZip\"; RC=\$?; rm -f $remoteZip; exit \$RC'")
-            }
-            val res = shell.exec(cmds, timeoutSec = 90L)
-            val summary = if (res.ok) "Installed Magisk module on $serial (reboot watch to activate)" else "Magisk module install failed"
-            _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
-            res.ok to (res.text.ifBlank { summary })
+            installWatchMagiskModuleFile(adbBin, serial, tempZip)
         } catch (e: Exception) {
             val msg = "Magisk module install failed: ${e.message ?: "unknown error"}"
             _state.update { it.copy(busy = false, statusText = msg) }
@@ -719,6 +711,73 @@ class WatchAdbRepository(
         } finally {
             tempZip.delete()
         }
+    }
+
+    /** Resolves the latest `.zip` asset URL from a GitHub `releases/latest` endpoint (preferring `-release.zip`). */
+    fun resolveLatestModuleZipUrl(apiUrl: String): Pair<String?, String> {
+        return try {
+            val conn = (java.net.URL(apiUrl).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 12_000
+                readTimeout = 15_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "WearBridge")
+            }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) return null to "GitHub API HTTP $code"
+            val root = org.json.JSONObject(body)
+            val assets = root.optJSONArray("assets") ?: return null to "No release assets found"
+            val urls = buildList {
+                for (i in 0 until assets.length()) {
+                    val u = assets.optJSONObject(i)?.optString("browser_download_url", "").orEmpty()
+                    if (u.endsWith(".zip", ignoreCase = true)) add(u)
+                }
+            }
+            val picked = urls.firstOrNull { it.contains("release", ignoreCase = true) } ?: urls.firstOrNull()
+            if (picked != null) picked to root.optString("tag_name", "latest") else null to "No .zip asset in release"
+        } catch (t: Throwable) {
+            null to (t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    /** Downloads a `.zip` Magisk/Zygisk/LSPosed module from [downloadUrl] and installs it on watch over ADB. */
+    fun downloadAndInstallMagiskModule(downloadUrl: String, label: String): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val ctx = appContext ?: return false to "Application context unavailable"
+        _state.update { it.copy(busy = true, statusText = "Downloading $label…") }
+        val tempZip = File(ctx.cacheDir, "watch_catalog_module.zip")
+        return try {
+            val conn = (java.net.URL(downloadUrl).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 60_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "WearBridge")
+            }
+            conn.inputStream.use { input ->
+                tempZip.outputStream().use { output -> input.copyTo(output) }
+            }
+            _state.update { it.copy(statusText = "Installing $label on $serial…") }
+            installWatchMagiskModuleFile(adbBin, serial, tempZip)
+        } catch (t: Throwable) {
+            val msg = "$label install failed: ${t.message ?: t.javaClass.simpleName}"
+            _state.update { it.copy(busy = false, statusText = msg) }
+            false to msg
+        } finally {
+            tempZip.delete()
+        }
+    }
+
+    private fun installWatchMagiskModuleFile(adbBin: String, serial: String, zipFile: File): Pair<Boolean, String> {
+        val remoteZip = "/data/local/tmp/watch_magisk_module.zip"
+        val cmds = buildString {
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote(zipFile.absolutePath)} $remoteZip && ")
+            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"magisk --install-module $remoteZip\"; RC=\$?; rm -f $remoteZip; exit \$RC'")
+        }
+        val res = shell.exec(cmds, timeoutSec = 90L)
+        val summary = if (res.ok) "Installed Magisk module on $serial (reboot watch to activate)" else "Magisk module install failed"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text) }
+        return res.ok to (res.text.ifBlank { summary })
     }
 
     /** Query Magisk version, Zygisk/DenyList toggles, installed modules, and `su` policies from the watch. */

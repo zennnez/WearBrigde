@@ -30,6 +30,7 @@ import com.alfred.wearbridge.core.health.PureJson
 import com.alfred.wearbridge.core.watchlink.WatchDebloatCatalog
 import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
 import com.alfred.wearbridge.core.watchlink.WatchPluginUiState
+import com.alfred.wearbridge.core.watchlink.WatchRootModuleCatalog
 import com.alfred.wearbridge.data.watchlink.WatchAdbState
 import com.alfred.wearbridge.data.watchlink.WatchHookBridgeState
 import com.alfred.wearbridge.data.apk.WatchApkStageResult
@@ -719,7 +720,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AppUiAction.SetupWatchGoogleWallet -> setupWatchGoogleWallet()
             AppUiAction.SetupWatchDevAndHealthPlatform -> setupWatchDevAndHealthPlatform()
             is AppUiAction.ToggleStockWatchShm -> toggleStockWatchShm(action.disableForLibreWrist)
-            is AppUiAction.RunWatchAdbCommand -> runWatchAdbCommand(action.command, action.asRoot)
+            is AppUiAction.RunWatchAdbCommand -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.runCustomShellCommand(action.command, action.asRoot)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "RUN_SHELL",
+                        buildJsonArgs("command" to action.command),
+                    )
+                }
+            }
             AppUiAction.CheckWatch4RootReadiness -> runWatchAdbTask { watchAdbRepository.checkWatch4RootReadiness() }
             AppUiAction.PatchWatchBootOnWatch -> runWatchAdbTask { watchAdbRepository.patchWatchBootOnWatch() }
             AppUiAction.RunWatchDirtyFragExploit -> runWatchAdbTask { watchAdbRepository.runDirtyFragExploit() }
@@ -784,12 +794,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
-            AppUiAction.InspectWatchHomeLauncher -> runWatchAdbTask { watchAdbRepository.inspectWatchHomeAndMemory() }
-            is AppUiAction.SetWatchHomeLauncher -> runWatchAdbTask {
-                watchAdbRepository.setWatchHomeLauncher(action.componentOrPackage)
+            AppUiAction.InspectWatchHomeLauncher -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.inspectWatchHomeAndMemory()
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("INSPECT_HOME")
+                }
             }
-            AppUiAction.DumpWatchPackages -> runWatchAdbTask { watchAdbRepository.dumpWatchPackages() }
-            AppUiAction.RebootWatchAdb -> runWatchAdbTask { watchAdbRepository.rebootWatch() }
+            is AppUiAction.SetWatchHomeLauncher -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.setWatchHomeLauncher(action.componentOrPackage)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "SET_HOME",
+                        buildJsonArgs("target" to action.componentOrPackage),
+                    )
+                }
+            }
+            AppUiAction.DumpWatchPackages -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.dumpWatchPackages()
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("DUMP_PACKAGES")
+                }
+            }
+            AppUiAction.RebootWatchAdb -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.rebootWatch()
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("REBOOT")
+                }
+            }
+            is AppUiAction.InstallWatchCatalogModule -> runWatchAdbTask {
+                val spec = WatchRootModuleCatalog.findById(action.moduleId)
+                    ?: return@runWatchAdbTask (false to "Unknown module: ${action.moduleId}")
+                val (url, tagOrErr) = watchAdbRepository.resolveLatestModuleZipUrl(spec.releasesApiUrl)
+                if (url.isNullOrBlank()) {
+                    false to "Failed resolving ${spec.name}: $tagOrErr"
+                } else if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.downloadAndInstallMagiskModule(url, "${spec.name} ($tagOrErr)")
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "INSTALL_MAGISK_MODULE_URL",
+                        buildJsonArgs("url" to url),
+                    )
+                }
+            }
+            AppUiAction.OpenWatchLsposedManager -> runWatchAdbTask {
+                val launchCmd = "am start -c org.lsposed.manager.LAUNCH_MANAGER -a android.intent.action.MAIN com.android.shell/.BugreportWarningActivity 2>/dev/null || " +
+                    "monkey -p org.lsposed.manager -c android.intent.category.LAUNCHER 1 2>/dev/null || true"
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.runCustomShellCommand(launchCmd, asRoot = true)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "RUN_SHELL",
+                        buildJsonArgs("command" to launchCmd),
+                    )
+                }
+            }
 
             AppUiAction.PushWatchHookModule -> runWatchAdbTask {
                 val cfgJson = watchHookBridgeRepository.state.value.toConfigJson()

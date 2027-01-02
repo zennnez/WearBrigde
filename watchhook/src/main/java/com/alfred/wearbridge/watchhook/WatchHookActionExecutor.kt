@@ -37,6 +37,11 @@ object WatchHookActionExecutor {
             "MAGISK_MODULE_STATE" -> handleMagiskModuleState(args)
             "MAGISK_SET_SETTING" -> handleMagiskSetSetting(args)
             "MAGISK_SU_POLICY" -> handleMagiskSuPolicy(args)
+            "REBOOT" -> handleReboot()
+            "INSPECT_HOME" -> handleInspectHome()
+            "SET_HOME" -> handleSetHome(args)
+            "DUMP_PACKAGES" -> handleDumpPackages()
+            "INSTALL_MAGISK_MODULE_URL" -> handleInstallMagiskModuleUrl(args)
             else -> ActionResult(false, "Unknown command: $cmd", JSONObject().put("error", "Unknown command: $cmd").toString())
         }
     }
@@ -346,6 +351,73 @@ object WatchHookActionExecutor {
         val res = execSu("magisk --sqlite \"$sql\"")
         if (!res.ok) return ActionResult(false, "Failed updating su policy", res.output)
         return handleMagiskStatus()
+    }
+
+    private fun handleReboot(): ActionResult {
+        val res = execSu("svc power reboot 2>/dev/null || reboot")
+        return ActionResult(res.ok, if (res.ok) "Watch rebooting…" else "Reboot failed", res.output)
+    }
+
+    private fun handleInspectHome(): ActionResult {
+        val res = execSu(
+            "echo CURRENT_HOME=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1); " +
+                "echo '=== HOME PACKAGES ==='; " +
+                "pm query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null || true; " +
+                "echo '=== MEMORY ==='; free -m 2>/dev/null || head -n 5 /proc/meminfo",
+        )
+        return ActionResult(res.ok, "Watch home & memory inspected (BT)", res.output)
+    }
+
+    private fun handleSetHome(args: JSONObject): ActionResult {
+        val target = args.optString("target", "").trim()
+        if (!target.matches(Regex("^[a-zA-Z0-9._/$]+$"))) {
+            return ActionResult(false, "Invalid launcher target", "")
+        }
+        val cmd = if (target == "stock") {
+            "pm enable com.samsung.android.wearable.watchface 2>/dev/null || true; " +
+                "cmd package set-home-activity com.samsung.android.wearable.watchface/.HomeActivity 2>/dev/null || true"
+        } else {
+            "cmd package set-home-activity ${shellQuote(target)} 2>/dev/null || true"
+        }
+        val res = execSu(cmd)
+        return ActionResult(res.ok, "Watch home set to $target (BT)", res.output)
+    }
+
+    private fun handleDumpPackages(): ActionResult {
+        val res = execSu(
+            "echo '=== 3RD PARTY ==='; pm list packages -3 2>/dev/null | sort; " +
+                "echo '=== DISABLED ==='; pm list packages -d 2>/dev/null | sort",
+        )
+        return ActionResult(res.ok, "Dumped watch packages (BT)", res.output)
+    }
+
+    private fun handleInstallMagiskModuleUrl(args: JSONObject): ActionResult {
+        val url = args.optString("url", "").trim()
+        if (!url.startsWith("https://")) {
+            return ActionResult(false, "Invalid module URL", "")
+        }
+        val tmpZip = java.io.File("/data/local/tmp/watch_bt_module.zip")
+        return try {
+            val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 60_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "WearBridge-WatchHook")
+            }
+            conn.inputStream.use { input ->
+                tmpZip.outputStream().use { output -> input.copyTo(output) }
+            }
+            val res = execSu("magisk --install-module ${tmpZip.absolutePath}")
+            tmpZip.delete()
+            if (!res.ok) {
+                ActionResult(false, "Module install failed: ${res.output}", res.output)
+            } else {
+                handleMagiskStatus()
+            }
+        } catch (t: Throwable) {
+            tmpZip.delete()
+            ActionResult(false, "Watch download failed (connect Wireless ADB or enable Watch Wi-Fi): ${t.message}", "")
+        }
     }
 
     private data class SuOutput(val ok: Boolean, val output: String)

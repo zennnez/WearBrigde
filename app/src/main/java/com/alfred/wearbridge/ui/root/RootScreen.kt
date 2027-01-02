@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.core.health.PureJson
 import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
+import com.alfred.wearbridge.core.watchlink.WatchRootModuleCatalog
 import com.alfred.wearbridge.presentation.AppUiAction
 import com.alfred.wearbridge.presentation.AppUiState
 import com.alfred.wearbridge.ui.components.ActionChip
@@ -79,6 +80,7 @@ fun RootScreen(
     val hookReady = !watchHook.busy
     val magiskBtReady = isBtConnected && watchHook.moduleInstalled && hookReady && !adb.busy
     val magiskReady = adbReady || magiskBtReady
+    val watchCommandReady = adbReady || magiskBtReady
     val isWatchRooted = adb.watchRootActive || adb.magiskVersion.isNotBlank() || watchHook.rootActive
 
     var showAdbConnectDialog by remember { mutableStateOf(false) }
@@ -521,6 +523,61 @@ fun RootScreen(
                 }
             }
 
+            item(key = "watch_zygisk_lsposed_catalog") {
+                val installedIds = remember(adb.magiskModules) {
+                    adb.magiskModules.map { it.id.lowercase() }.toSet()
+                }
+                Column {
+                    SectionHeader(
+                        title = "Zygisk, LSPosed & Watch Modules",
+                        subtitle = "Install ReZygisk, Vector (LSPosed), & suggested watch modules (ADB or WatchHook BT)",
+                    )
+                    Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+                    SurfaceCard {
+                        Column(
+                            modifier = Modifier.padding(WearBridgeTokens.CardPadding),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ActionChip(
+                                    text = "Install ReZygisk",
+                                    prominent = installedIds.none { it.contains("zygisk") },
+                                    enabled = magiskReady,
+                                    onClick = { onAction(AppUiAction.InstallWatchCatalogModule("rezygisk")) },
+                                )
+                                ActionChip(
+                                    text = "Install Vector (LSPosed)",
+                                    prominent = installedIds.none { it.contains("lsposed") || it.contains("vector") },
+                                    enabled = magiskReady,
+                                    onClick = { onAction(AppUiAction.InstallWatchCatalogModule("vector_lsposed")) },
+                                )
+                                ActionChip(
+                                    text = "Open Watch LSPosed Manager",
+                                    enabled = watchCommandReady,
+                                    onClick = { onAction(AppUiAction.OpenWatchLsposedManager) },
+                                )
+                            }
+                        }
+                        WatchRootModuleCatalog.MODULES.forEach { modSpec ->
+                            val isInstalled = modSpec.magiskModuleIdHints.any { hint ->
+                                installedIds.any { it.contains(hint) }
+                            }
+                            CardDivider()
+                            BridgeActionRow(
+                                title = "${modSpec.name} (${modSpec.category})${if (isInstalled) " · Installed" else ""}",
+                                summary = modSpec.summary,
+                                summaryMaxLines = 2,
+                                enabled = magiskReady,
+                                onClick = { onAction(AppUiAction.InstallWatchCatalogModule(modSpec.id)) },
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "watch_lsp_and_root_hooks") {
                 Column {
                     SectionHeader(
@@ -801,25 +858,25 @@ fun RootScreen(
                     CardDivider()
                     BridgeActionRow(
                         title = "Custom Watch Home Screen & Launcher",
-                        summary = adbHint ?: "Inspect current watch home/RAM, set custom launcher, or dump packages",
+                        summary = if (watchCommandReady) "Inspect current watch home/RAM, set custom launcher, or dump packages" else "Connect Watch ADB or WatchHook BT first",
                         summaryMaxLines = 2,
-                        enabled = adbReady,
+                        enabled = watchCommandReady,
                         onClick = { showCustomLauncherDialog = true },
                     )
                     CardDivider()
                     BridgeActionRow(
-                        title = "Run Watch Shell Command (ADB)",
-                        summary = adbHint ?: "Execute custom shell or su command directly on the watch",
+                        title = "Run Watch Shell Command",
+                        summary = if (watchCommandReady) "Execute custom shell or su command via ${if (adbReady) "ADB" else "WatchHook BT"}" else "Connect Watch ADB or WatchHook BT first",
                         summaryMaxLines = 1,
-                        enabled = adbReady,
+                        enabled = watchCommandReady,
                         onClick = { showAdbShellDialog = true },
                     )
                     CardDivider()
                     BridgeActionRow(
-                        title = "Reboot Watch (ADB)",
-                        summary = adbHint ?: "Reboot watch cleanly",
+                        title = "Reboot Watch",
+                        summary = if (watchCommandReady) "Reboot watch via ${if (adbReady) "ADB" else "WatchHook BT"}" else "Connect Watch ADB or WatchHook BT first",
                         summaryMaxLines = 1,
-                        enabled = adbReady,
+                        enabled = watchCommandReady,
                         onClick = { onAction(AppUiAction.RebootWatchAdb) },
                     )
                 }
@@ -945,7 +1002,7 @@ fun RootScreen(
 
     CustomHomeLauncherDialog(
         show = showCustomLauncherDialog,
-        adbConnected = adbReady,
+        adbConnected = watchCommandReady,
         onDismiss = { showCustomLauncherDialog = false },
         onInspectHome = {
             showCustomLauncherDialog = false

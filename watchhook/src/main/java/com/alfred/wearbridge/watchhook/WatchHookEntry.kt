@@ -40,6 +40,9 @@ class WatchHookEntry : IXposedHookLoadPackage {
 
         hookSystemProperties(lpparam.classLoader, pkg, config)
 
+        if (config.spoofLockedBootloader) {
+            spoofBuildReleaseKeys()
+        }
         if (config.spoofManufacturerSamsung || (pkg == PKG_CAMERA_CTRL && config.unlockCameraController)) {
             spoofBuildSamsung()
         }
@@ -118,6 +121,9 @@ class WatchHookEntry : IXposedHookLoadPackage {
                 "ro.boot.verifiedbootstate" -> return "green"
                 "ro.boot.vbmeta.device_state" -> return "locked"
                 "ro.boot.warranty_bit", "ro.warranty_bit" -> return "0"
+                "ro.build.tags" -> return "release-keys"
+                "ro.debuggable" -> return "0"
+                "ro.secure" -> return "1"
             }
         }
         if (config.spoofManufacturerSamsung || (pkg == PKG_CAMERA_CTRL && config.unlockCameraController)) {
@@ -133,6 +139,14 @@ class WatchHookEntry : IXposedHookLoadPackage {
             }
         }
         return null
+    }
+
+    private fun spoofBuildReleaseKeys() {
+        runCatching {
+            val tagsField = Build::class.java.getDeclaredField("TAGS")
+            tagsField.isAccessible = true
+            tagsField.set(null, "release-keys")
+        }
     }
 
     private fun spoofBuildSamsung() {

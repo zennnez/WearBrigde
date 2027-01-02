@@ -227,15 +227,28 @@ object TargetPackageLabels {
         PackageNames.SHEALTH -> "Samsung Health"
         PackageNames.MI_HEALTH -> "Mi Fitness"
         PackageNames.DESKCLOCK -> "System Clock"
+        PackageNames.GOOGLE_DESKCLOCK -> "Google Clock"
         PackageNames.BLUETOOTH -> "System Bluetooth"
         PackageNames.GOOGLE_BLUETOOTH -> "System Bluetooth (Google)"
         PackageNames.GMS -> "Google Play Services"
         PackageNames.CAMERA -> "System Camera"
+        PackageNames.GOOGLE_CAMERA -> "Google Camera"
+        PackageNames.OPLUS_CAMERA -> "OPlus Camera"
+        PackageNames.AOSP_CAMERA2 -> "AOSP Camera2"
+        PackageNames.LINEAGE_APERTURE -> "LineageOS Aperture"
         PackageNames.SOUND_RECORDER -> "Sound Recorder"
         PackageNames.COLOROS_SOUND_RECORDER -> "ColorOS Sound Recorder"
+        PackageNames.GOOGLE_RECORDER -> "Google Recorder"
         PackageNames.CALENDAR -> "System Calendar"
+        PackageNames.GOOGLE_FIT -> "Google Fit"
+        PackageNames.GOOGLE_WALLET -> "Google Wallet"
+        PackageNames.GOOGLE_PAY -> "Google Pay"
+        PackageNames.HEALTH_CONNECT_CONTROLLER,
+        PackageNames.HEALTH_CONNECT_LEGACY,
+        -> "Health Connect"
         PackageNames.MILINK_SERVICE -> "MiLink Interconnect Service"
         PackageNames.VOICENOTE -> "Samsung Voice Recorder"
+        in PackageNames.LIBREWRIST_PATCHER_PACKAGES -> "LibreWrist Patcher"
         else -> packageName
     }
 }

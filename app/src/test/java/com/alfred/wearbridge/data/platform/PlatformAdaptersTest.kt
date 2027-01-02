@@ -270,7 +270,7 @@ class PlatformAdaptersTest {
         val pixelAdapter = CameraAdapterRegistry.resolve(pixelCaps)
         assertEquals(DeviceCapabilities.PROVIDER_DEFAULT_CAMERA, pixelAdapter.id)
         assertEquals("com.google.android.GoogleCamera", pixelAdapter.targetPackage)
-        assertEquals("DCIM/%", pixelAdapter.mediaStorePathPrefix)
+        assertEquals("DCIM/Camera%", pixelAdapter.mediaStorePathPrefix)
         val pixelCmds = pixelAdapter.buildRootLaunchCommands("Video", frontLens = true)
         assertEquals(2, pixelCmds.size)
         assertTrue(pixelCmds[0].contains("-p com.google.android.GoogleCamera"))

@@ -152,9 +152,9 @@ class WatchTelemetryPolicyTest {
             remainingTimeMs = 85 * 60_000,
             connectionType = WatchConnectionType.BLUETOOTH,
         )
-        assertEquals("1 hr 25 min", WatchTelemetryPolicy.formatRemainingDuration(85 * 60_000))
-        assertEquals("45 min", WatchTelemetryPolicy.formatRemainingDuration(45 * 60_000))
-        assertEquals("2 hr", WatchTelemetryPolicy.formatRemainingDuration(120 * 60_000))
+        assertEquals("1h 25m", WatchTelemetryPolicy.formatRemainingDuration(85 * 60_000))
+        assertEquals("45m", WatchTelemetryPolicy.formatRemainingDuration(45 * 60_000))
+        assertEquals("2h", WatchTelemetryPolicy.formatRemainingDuration(120 * 60_000))
         assertNull(WatchTelemetryPolicy.formatRemainingDuration(0))
 
         val payload = WatchTelemetryPolicy.buildHyperOsFocusPayload(state)

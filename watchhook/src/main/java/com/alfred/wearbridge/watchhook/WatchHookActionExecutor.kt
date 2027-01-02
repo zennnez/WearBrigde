@@ -1019,6 +1019,13 @@ object WatchHookActionExecutor {
                         "echo GESTURE_ON=\$(settings get global setting_gesture_launch_on); " +
                         "echo GESTURE_APP=\$(settings get global setting_gesture_launch_app); " +
                         "echo HOME_2X=\$(settings get global setting_home_key_double_press); " +
+                        "echo FONT_SCALE=\$(settings get system font_scale); " +
+                        "echo TILT_WAKE=\$(settings get global ambient_tilt_to_wake); " +
+                        "echo TOUCH_WAKE=\$(settings get global ambient_touch_to_wake); " +
+                        "echo BEZEL_WAKE=\$(settings get global setting_wake_by_turning_bezel); " +
+                        "echo TOUCH_SENS=\$(settings get system setting_touch_sensitivity_on); " +
+                        "echo STAY_AWAKE=\$(settings get global stay_on_while_plugged_in); " +
+                        "echo AUTO_RESUME=\$(settings get global wear_activity_auto_resume_timeout_ms); " +
                         "echo FREEZER=\$(settings get global cached_apps_freezer); " +
                         "wm density",
                 )
@@ -1053,6 +1060,41 @@ object WatchHookActionExecutor {
                 val mute = args.optBoolean("muteOffBody", true)
                 val res = execSu("settings put global mute_streams_affected ${if (mute) 1 else 0} 2>/dev/null || true; echo WRIST_MUTE=$mute")
                 ActionResult(res.ok, "Wrist off-body mute=${if (mute) "ON" else "OFF"}", res.output)
+            }
+            "font" -> {
+                val s = args.optString("scale", "1.0").toDoubleOrNull()?.coerceIn(0.7, 1.5) ?: 1.0
+                val res = execSu("settings put system font_scale $s; settings put system device_font_scale $s; echo FONT_SCALE=$s")
+                ActionResult(res.ok, "Font scale set to ${s}x", res.output)
+            }
+            "tilt_wake" -> {
+                val v = if (args.optBoolean("enabled", true)) 1 else 0
+                val res = execSu("settings put global ambient_tilt_to_wake $v; echo TILT_WAKE=$v")
+                ActionResult(res.ok, "Raise wrist to wake=${if (v == 1) "ON" else "OFF"}", res.output)
+            }
+            "touch_wake" -> {
+                val v = if (args.optBoolean("enabled", true)) 1 else 0
+                val res = execSu("settings put global ambient_touch_to_wake $v; echo TOUCH_WAKE=$v")
+                ActionResult(res.ok, "Touch screen to wake=${if (v == 1) "ON" else "OFF"}", res.output)
+            }
+            "bezel_wake" -> {
+                val v = if (args.optBoolean("enabled", true)) 1 else 0
+                val res = execSu("settings put global setting_wake_by_turning_bezel $v; echo BEZEL_WAKE=$v")
+                ActionResult(res.ok, "Turn bezel to wake=${if (v == 1) "ON" else "OFF"}", res.output)
+            }
+            "touch_sensitivity" -> {
+                val v = if (args.optBoolean("enabled", false)) 1 else 0
+                val res = execSu("settings put system setting_touch_sensitivity_on $v; echo TOUCH_SENS=$v")
+                ActionResult(res.ok, "Touch sensitivity=${if (v == 1) "ON" else "OFF"}", res.output)
+            }
+            "stay_awake" -> {
+                val v = if (args.optBoolean("enabled", false)) 7 else 0
+                val res = execSu("settings put global stay_on_while_plugged_in $v; echo STAY_AWAKE=$v")
+                ActionResult(res.ok, "Stay awake while charging=${if (v > 0) "ON" else "OFF"}", res.output)
+            }
+            "auto_resume" -> {
+                val ms = args.optLong("ms", 2147483647L)
+                val res = execSu("settings put global wear_activity_auto_resume_timeout_ms $ms; settings put global wear_activity_auto_resume_timeout_set_by_user 1; echo AUTO_RESUME=$ms")
+                ActionResult(res.ok, "Auto-resume timeout set to ${ms}ms", res.output)
             }
             else -> {
                 val res = execSu("echo TWEAK=${args.optString("action")}")

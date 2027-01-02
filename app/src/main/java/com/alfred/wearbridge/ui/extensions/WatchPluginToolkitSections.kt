@@ -701,6 +701,55 @@ fun WatchPluginToolkitSections(
                         "5m" to { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "timeout", "ms" to 300_000)) },
                     ),
                 )
+                PresetActionRow(
+                    title = "Font Scale",
+                    enabled = canSend,
+                    options = listOf(
+                        "0.85x" to { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "font", "scale" to "0.85")) },
+                        "1.0x" to { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "font", "scale" to "1.0")) },
+                        "1.15x" to { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "font", "scale" to "1.15")) },
+                        "1.3x" to { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "font", "scale" to "1.3")) },
+                    ),
+                )
+                PresetActionRow(
+                    title = "Auto-Resume Apps",
+                    enabled = canSend,
+                    options = listOf(
+                        "15m" to { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "auto_resume", "ms" to 900_000L)) },
+                        "2h" to { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "auto_resume", "ms" to 7_200_000L)) },
+                        "Never" to { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "auto_resume", "ms" to 2_147_483_647L)) },
+                    ),
+                )
+                DualCommandControlRow(
+                    title = "Raise Wrist to Wake",
+                    enabled = canSend,
+                    onEnable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "tilt_wake", "enabled" to true)) },
+                    onDisable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "tilt_wake", "enabled" to false)) },
+                )
+                DualCommandControlRow(
+                    title = "Touch Screen to Wake",
+                    enabled = canSend,
+                    onEnable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "touch_wake", "enabled" to true)) },
+                    onDisable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "touch_wake", "enabled" to false)) },
+                )
+                DualCommandControlRow(
+                    title = "Turn Bezel to Wake",
+                    enabled = canSend,
+                    onEnable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "bezel_wake", "enabled" to true)) },
+                    onDisable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "bezel_wake", "enabled" to false)) },
+                )
+                DualCommandControlRow(
+                    title = "Touch Sensitivity (Glove)",
+                    enabled = canSend,
+                    onEnable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "touch_sensitivity", "enabled" to true)) },
+                    onDisable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "touch_sensitivity", "enabled" to false)) },
+                )
+                DualCommandControlRow(
+                    title = "Stay Awake While Charging",
+                    enabled = canSend,
+                    onEnable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "stay_awake", "enabled" to true)) },
+                    onDisable = { dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "stay_awake", "enabled" to false)) },
+                )
                 DualCommandControlRow(
                     title = "Wireless ADB",
                     enabled = canSend,

@@ -95,8 +95,8 @@ fun RootScreen(
 
     var showAdbConnectDialog by remember { mutableStateOf(false) }
 
-    var suAppFilter by remember { mutableStateOf("") }
-    var showSystemSuApps by remember { mutableStateOf(true) }
+    val suAppFilter = adb.suAppFilter
+    val showSystemSuApps = adb.showSystemSuApps
 
     val magiskModulePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -233,6 +233,12 @@ fun RootScreen(
                                 }
                                 onAction(AppUiAction.RefreshWatchHookStatus)
                             },
+                        )
+                        ActionChip(
+                            text = "Optimize Watch",
+                            enabled = magiskReady,
+                            accentColor = colors.success,
+                            onClick = { onAction(AppUiAction.OptimizeWatch) },
                         )
                     }
 
@@ -501,12 +507,12 @@ fun RootScreen(
                                 ActionChip(
                                     text = if (showSystemSuApps) "Showing All" else "User + Granted",
                                     accentColor = if (showSystemSuApps) colors.primary else colors.inkSecondary,
-                                    onClick = { showSystemSuApps = !showSystemSuApps },
+                                    onClick = { onAction(AppUiAction.SetWatchSuFilter(suAppFilter, !showSystemSuApps)) },
                                 )
                             }
                             RootMonoInputField(
                                 value = suAppFilter,
-                                onValueChange = { suAppFilter = it },
+                                onValueChange = { onAction(AppUiAction.SetWatchSuFilter(it, showSystemSuApps)) },
                                 placeholder = "Search watch app package (tap app below to toggle su)...",
                                 modifier = Modifier.fillMaxWidth(),
                             )

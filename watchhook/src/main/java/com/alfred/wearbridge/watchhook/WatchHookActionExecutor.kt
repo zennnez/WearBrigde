@@ -57,6 +57,7 @@ object WatchHookActionExecutor {
             "SET_MODE" -> handleSetMode(args)
             "SET_TWEAKS" -> handleSetTweaks(args)
             "RUN_SHELL" -> handleRunShell(args)
+            "OPTIMIZE_WATCH" -> handleOptimizeWatch()
             "TOOLKIT_CMD" -> handleToolkitCmd(context, args)
             "STAGE_WEBUI" -> handleStageWebUi(context, args, sourceNodeId)
             "EXPORT_APP_ICONS" -> handleExportAppIcons(context, args, sourceNodeId)
@@ -703,9 +704,14 @@ object WatchHookActionExecutor {
     }
 
     fun installLocalMagiskModule(context: Context, zipPath: String): ActionResult {
-        val res = execSu("magisk --install-module ${shellQuote(zipPath)} 2>&1")
+        val res = execSu(
+            "PATH=/debug_ramdisk:/sbin:/system_ext/bin:\$PATH; " +
+                "chmod 0644 ${shellQuote(zipPath)} 2>/dev/null || true; " +
+                "magisk --install-module ${shellQuote(zipPath)} 2>&1",
+        )
         return if (!res.ok) {
-            ActionResult(false, "Module install failed: ${res.output}", res.output)
+            val reason = res.output.lines().lastOrNull { it.isNotBlank() }.orEmpty().ifBlank { "exit error" }
+            ActionResult(false, "Module install failed: $reason", res.output)
         } else {
             handleMagiskStatus(context)
         }
@@ -918,10 +924,14 @@ object WatchHookActionExecutor {
     private fun handleToolkitShm(wire: String, args: JSONObject): ActionResult {
         val action = if (wire == "UNLOCK_SLEEP_APNEA") "unlock_apnea" else args.optString("action", "status")
         val shmPkg = "com.samsung.android.shealthmonitor"
-        val prefsPath = "/data/user/0/$shmPkg/shared_prefs/${shmPkg}_preferences.xml"
         val cmd = when (action) {
-            "status" -> "echo PKG=\$(pm path $shmPkg 2>/dev/null); echo ===SHM_PREFS===; cat $prefsPath 2>/dev/null | head -n 40 || echo NO_PREFS; " +
-                "echo ===HP_DEV===; settings get global health_platform_developer_mode"
+            "status" ->
+                "echo PKG=\$(pm path $shmPkg 2>/dev/null); " +
+                    "echo HP_DEV_GLOBAL=\$(settings get global health_platform_developer_mode); " +
+                    "echo HP_DEV_WEAR=\$(settings get global wear_health_platform_dev_mode); " +
+                    "echo CSC=\$(getprop ro.csc.sales_code) BOOT_LOCKED=\$(getprop ro.boot.flash.locked); " +
+                    "for f in /data/user/0/$shmPkg/shared_prefs/*.xml; do [ -f \"\$f\" ] || continue; " +
+                    "echo \"--- \$(basename \"\$f\") ---\"; grep -E '<(boolean|int|long|string)' \"\$f\" 2>/dev/null | head -n 25; done"
             "unlock_all", "unlock_apnea" ->
                 "dumpsys deviceidle whitelist +$shmPkg 2>/dev/null || true; " +
                     "pm grant $shmPkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
@@ -943,7 +953,12 @@ object WatchHookActionExecutor {
         val action = args.optString("action", "status")
         val pkg = "com.samsung.android.wear.shealth"
         val cmd = when (action) {
-            "status" -> "echo SHEALTH=\$(pm path $pkg 2>/dev/null); ls /data/user/0/$pkg/shared_prefs/ 2>/dev/null || echo NO_PREFS"
+            "status" ->
+                "echo SHEALTH=\$(pm path $pkg 2>/dev/null); " +
+                    "echo HP_DEV_WEAR=\$(settings get global wear_health_platform_dev_mode); " +
+                    "for f in /data/user/0/$pkg/shared_prefs/*.xml; do [ -f \"\$f\" ] || continue; " +
+                    "case \"\$f\" in *Firebase*|*Analytics*|*firebase*) continue ;; esac; " +
+                    "echo \"--- \$(basename \"\$f\") ---\"; grep -E '<(boolean|int|long|string)' \"\$f\" 2>/dev/null | head -n 30; done"
             else -> "settings put global wear_health_platform_dev_mode 1 2>/dev/null || true; " +
                 "pm grant $pkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
                 "pm grant $pkg android.permission.ACTIVITY_RECOGNITION 2>/dev/null || true; " +
@@ -995,13 +1010,50 @@ object WatchHookActionExecutor {
     private fun handleToolkitSystemTweaks(context: Context, args: JSONObject): ActionResult {
         return when (args.optString("action", "status")) {
             "status" -> {
-                val res = execSu("echo ANIM=\$(settings get global animator_duration_scale); echo TIMEOUT=\$(settings get system screen_off_timeout); echo ADB_WIFI=\$(settings get global adb_wifi_enabled); wm density")
+                val res = execSu(
+                    "echo ANIM=\$(settings get global animator_duration_scale); " +
+                        "echo TIMEOUT=\$(settings get system screen_off_timeout); " +
+                        "echo ADB_WIFI=\$(settings get global adb_wifi_enabled); " +
+                        "echo ASSISTANT=\$(settings get secure assistant); " +
+                        "echo VOICE_SVC=\$(settings get secure voice_interaction_service); " +
+                        "echo GESTURE_ON=\$(settings get global setting_gesture_launch_on); " +
+                        "echo GESTURE_APP=\$(settings get global setting_gesture_launch_app); " +
+                        "echo HOME_2X=\$(settings get global setting_home_key_double_press); " +
+                        "echo FREEZER=\$(settings get global cached_apps_freezer); " +
+                        "wm density",
+                )
                 ActionResult(res.ok, "Watch system tweaks status", res.output)
             }
             "anim" -> handleSetTweaks(JSONObject().put("animScale", args.optString("scale", "0.5").toDoubleOrNull() ?: 0.5))
             "timeout" -> handleSetTweaks(JSONObject().put("screenTimeoutMs", args.optLong("ms", 30_000L)))
             "adb" -> handleEnableAdbWifi(context, JSONObject().put("enabled", args.optBoolean("enabled", true)))
             "density" -> handleSetTweaks(JSONObject().put("density", args.optString("dpi", "0").toIntOrNull() ?: 0))
+            "assistant" -> {
+                val comp = args.optString("component", "").trim()
+                val res = if (comp.isBlank()) {
+                    execSu("settings delete secure assistant 2>/dev/null || true; settings delete secure voice_interaction_service 2>/dev/null || true; echo ASSISTANT_CLEARED=1")
+                } else {
+                    execSu("settings put secure assistant ${shellQuote(comp)}; settings put secure voice_interaction_service ${shellQuote(comp)}; echo ASSISTANT=$comp")
+                }
+                ActionResult(res.ok, if (comp.isBlank()) "Wrist assistant cleared" else "Wrist assistant set to $comp", res.output)
+            }
+            "gesture" -> {
+                val app = args.optString("launchApp", "").trim()
+                val home2x = args.optString("homeDoublePress", "").trim()
+                val res = if (home2x.isNotEmpty()) {
+                    execSu("settings put global setting_home_key_double_press ${shellQuote(home2x)}; echo HOME_2X=$home2x")
+                } else if (app.isBlank()) {
+                    execSu("settings put global setting_gesture_launch_on 0; settings delete global setting_gesture_launch_app 2>/dev/null || true; echo GESTURE_CLEARED=1")
+                } else {
+                    execSu("settings put global setting_gesture_launch_on 1; settings put global setting_gesture_launch_app ${shellQuote(app)}; echo GESTURE_APP=$app")
+                }
+                ActionResult(res.ok, "Watch gesture binding updated", res.output)
+            }
+            "wrist" -> {
+                val mute = args.optBoolean("muteOffBody", true)
+                val res = execSu("settings put global mute_streams_affected ${if (mute) 1 else 0} 2>/dev/null || true; echo WRIST_MUTE=$mute")
+                ActionResult(res.ok, "Wrist off-body mute=${if (mute) "ON" else "OFF"}", res.output)
+            }
             else -> {
                 val res = execSu("echo TWEAK=${args.optString("action")}")
                 ActionResult(res.ok, "System tweak applied", res.output)
@@ -1014,11 +1066,52 @@ object WatchHookActionExecutor {
         val cmd = when (action) {
             "snapshot" -> "echo MODEL=\$(getprop ro.product.model); echo BUILD=\$(getprop ro.build.display.id); echo CSC=\$(getprop ro.csc.sales_code); uptime; free -m"
             "logcat" -> "logcat -d -t ${args.optInt("lines", 150).coerceIn(20, 400)}"
-            "prefs_list" -> "ls -la /data/user/0/${args.optString("pkg", "com.samsung.android.wear.shealth").filter { it.isLetterOrDigit() || it == '.' }}/shared_prefs/ 2>/dev/null || echo NO_PREFS"
+            "prefs_list" -> {
+                val pkg = args.optString("pkg", "com.samsung.android.wear.shealth").filter { it.isLetterOrDigit() || it == '.' }
+                "for f in /data/user/0/$pkg/shared_prefs/*.xml; do [ -f \"\$f\" ] || continue; " +
+                    "case \"\$f\" in *Firebase*|*Analytics*|*firebase*) continue ;; esac; " +
+                    "echo \"=== \$(basename \"\$f\") ===\"; grep -E '<(boolean|int|long|string)' \"\$f\" 2>/dev/null | head -n 30; done"
+            }
             else -> "echo DIAG=$action"
         }
         val res = execSu(cmd)
         return ActionResult(res.ok, "Diagnostics ($action) captured", res.output)
+    }
+
+    private fun handleOptimizeWatch(): ActionResult {
+        val cmd = buildString {
+            append("settings put global window_animation_scale 0.5; ")
+            append("settings put global transition_animation_scale 0.5; ")
+            append("settings put global animator_duration_scale 0.5; ")
+            append("/system/bin/device_config set_sync_disabled_for_tests persistent 2>/dev/null || true; ")
+            append("/system/bin/device_config put activity_manager max_phantom_processes 2147483647 2>/dev/null || true; ")
+            append("settings put global settings_enable_monitor_phantom_procs false 2>/dev/null || true; ")
+            append("settings put global wear_activity_auto_resume_timeout_ms 2147483647 2>/dev/null || true; ")
+            append("settings put global wear_activity_auto_resume_timeout_set_by_user 1 2>/dev/null || true; ")
+            append("settings put global wifi_scan_always_enabled 0 2>/dev/null || true; ")
+            append("settings put global ble_scan_always_enabled 0 2>/dev/null || true; ")
+            append("settings put global low_power_trigger_level 0 2>/dev/null || true; ")
+            append("settings put global sys_storage_threshold_percentage 0 2>/dev/null || true; ")
+            append("settings put global adb_enabled 1 2>/dev/null || true; ")
+            append("settings put global adb_wifi_enabled 1 2>/dev/null || true; ")
+            append("settings put global adb_allowed_connection_time 0 2>/dev/null || true; ")
+            append("settings put global verifier_verify_adb_installs 0 2>/dev/null || true; ")
+            append("for p in cn.com.nameidi.wearbridge com.samsung.android.watch.cameracontroller com.samsung.android.shealthmonitor com.samsung.android.wear.shealth com.gw4root.adbkeeper; do ")
+            append("dumpsys deviceidle whitelist +\"\$p\" 2>/dev/null || true; ")
+            append("am set-standby-bucket \"\$p\" active 2>/dev/null || true; done; ")
+            append("pm grant com.gw4root.adbkeeper android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true; ")
+            append("for b in com.samsung.slsi.telephony.silentlogging com.samsung.android.watch.runestone.app com.android.adservices.api com.android.federatedcompute.services com.android.ondevicepersonalization.services com.sec.android.app.personalization com.samsung.android.aircommandmanager; do ")
+            append("pm path \"\$b\" >/dev/null 2>&1 && pm disable-user --user 0 \"\$b\" 2>/dev/null || true; done; ")
+            append("chmod -Rf 771 /data/local/tmp 2>/dev/null || true; ")
+            append("echo OPTIMIZE_OK=1")
+        }
+        val res = execSu(cmd)
+        val ok = res.ok && res.output.contains("OPTIMIZE_OK=1")
+        return ActionResult(
+            ok = ok,
+            summary = if (ok) "Watch optimized (0.5x anim, phantom procs off, Doze whitelist, telemetry frozen)" else "Watch optimize failed",
+            payload = res.output,
+        )
     }
 
     private fun handleToolkitCscSpoof(context: Context, args: JSONObject): ActionResult {

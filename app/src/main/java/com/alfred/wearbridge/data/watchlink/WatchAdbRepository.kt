@@ -98,6 +98,8 @@ data class WatchAdbState(
     val webUiLocalDir: String = "",
     val watchIconsDir: String = "",
     val iconsVersion: Int = 0,
+    val suAppFilter: String = "",
+    val showSystemSuApps: Boolean = true,
     val installedWatchPackages: Set<String> = emptySet(),
     val installProgress: Float? = null,
     val installProgressLabel: String = "",
@@ -132,9 +134,19 @@ class WatchAdbRepository(
     private val _state = MutableStateFlow(
         WatchAdbState(
             endpoint = prefs?.getString(KEY_ENDPOINT, "").orEmpty(),
+            suAppFilter = prefs?.getString(KEY_SU_FILTER, "").orEmpty(),
+            showSystemSuApps = prefs?.getBoolean(KEY_SU_SHOW_SYSTEM, true) ?: true,
         ),
     )
     val state: StateFlow<WatchAdbState> = _state.asStateFlow()
+
+    fun setWatchSuFilter(filter: String, showSystem: Boolean) {
+        prefs?.edit()
+            ?.putString(KEY_SU_FILTER, filter)
+            ?.putBoolean(KEY_SU_SHOW_SYSTEM, showSystem)
+            ?.apply()
+        _state.update { it.copy(suAppFilter = filter, showSystemSuApps = showSystem) }
+    }
 
     fun setEndpoint(endpoint: String) {
         val clean = endpoint.trim()
@@ -430,8 +442,12 @@ class WatchAdbRepository(
             val act = if (commandWire == "UNLOCK_SLEEP_APNEA") "unlock_apnea" else args.optString("action", "status")
             val pkg = PackageNames.SHM
             if (act == "status") {
-                "echo PKG=\$(pm path $pkg 2>/dev/null); settings get global health_platform_developer_mode; " +
-                    "su -c 'head -n 40 /data/user/0/$pkg/shared_prefs/${pkg}_preferences.xml 2>/dev/null || echo NO_PREFS'"
+                "echo PKG=\$(pm path $pkg 2>/dev/null); " +
+                    "echo HP_DEV_GLOBAL=\$(settings get global health_platform_developer_mode); " +
+                    "echo HP_DEV_WEAR=\$(settings get global wear_health_platform_dev_mode); " +
+                    "echo CSC=\$(getprop ro.csc.sales_code) BOOT_LOCKED=\$(getprop ro.boot.flash.locked); " +
+                    "su -c 'for f in /data/user/0/$pkg/shared_prefs/*.xml; do [ -f \"\$f\" ] || continue; " +
+                    "echo \"--- \$(basename \"\$f\") ---\"; grep -E \"<(boolean|int|long|string)\" \"\$f\" 2>/dev/null | head -n 25; done'"
             } else {
                 "dumpsys deviceidle whitelist +$pkg 2>/dev/null || true; " +
                     "pm grant $pkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
@@ -446,7 +462,11 @@ class WatchAdbRepository(
             val act = args.optString("action", "status")
             val pkg = "com.samsung.android.wear.shealth"
             if (act == "status") {
-                "echo SHEALTH=\$(pm path $pkg 2>/dev/null); su -c 'ls /data/user/0/$pkg/shared_prefs/ 2>/dev/null || echo NO_PREFS'"
+                "echo SHEALTH=\$(pm path $pkg 2>/dev/null); " +
+                    "echo HP_DEV_WEAR=\$(settings get global wear_health_platform_dev_mode); " +
+                    "su -c 'for f in /data/user/0/$pkg/shared_prefs/*.xml; do [ -f \"\$f\" ] || continue; " +
+                    "case \"\$f\" in *Firebase*|*Analytics*|*firebase*) continue ;; esac; " +
+                    "echo \"--- \$(basename \"\$f\") ---\"; grep -E \"<(boolean|int|long|string)\" \"\$f\" 2>/dev/null | head -n 30; done'"
             } else {
                 "settings put global wear_health_platform_dev_mode 1 2>/dev/null || true; " +
                     "pm grant $pkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
@@ -500,7 +520,16 @@ class WatchAdbRepository(
         }
         "SYSTEM_TWEAKS" -> {
             when (args.optString("action", "status")) {
-                "status" -> "echo ANIM=\$(settings get global animator_duration_scale); echo TIMEOUT=\$(settings get system screen_off_timeout); echo ADB_WIFI=\$(settings get global adb_wifi_enabled); wm density"
+                "status" ->
+                    "echo ANIM=\$(settings get global animator_duration_scale); " +
+                        "echo TIMEOUT=\$(settings get system screen_off_timeout); " +
+                        "echo ADB_WIFI=\$(settings get global adb_wifi_enabled); " +
+                        "echo ASSISTANT=\$(settings get secure assistant); " +
+                        "echo VOICE_SVC=\$(settings get secure voice_interaction_service); " +
+                        "echo GESTURE_ON=\$(settings get global setting_gesture_launch_on); " +
+                        "echo GESTURE_APP=\$(settings get global setting_gesture_launch_app); " +
+                        "echo HOME_2X=\$(settings get global setting_home_key_double_press); " +
+                        "echo FREEZER=\$(settings get global cached_apps_freezer); wm density"
                 "anim" -> {
                     val s = args.optString("scale", "0.5")
                     "settings put global window_animation_scale $s; settings put global transition_animation_scale $s; settings put global animator_duration_scale $s; echo ANIM=$s"
@@ -517,12 +546,37 @@ class WatchAdbRepository(
                     val d = args.optString("dpi", "0").toIntOrNull() ?: 0
                     if (d in 160..480) "wm density $d" else "wm density reset"
                 }
+                "assistant" -> {
+                    val comp = args.optString("component", "").trim()
+                    if (comp.isBlank()) {
+                        "settings delete secure assistant 2>/dev/null || true; settings delete secure voice_interaction_service 2>/dev/null || true; echo ASSISTANT_CLEARED=1"
+                    } else {
+                        "settings put secure assistant ${shellQuote(comp)}; settings put secure voice_interaction_service ${shellQuote(comp)}; echo ASSISTANT=$comp"
+                    }
+                }
+                "gesture" -> {
+                    val app = args.optString("launchApp", "").trim()
+                    val home2x = args.optString("homeDoublePress", "").trim()
+                    if (home2x.isNotEmpty()) {
+                        "settings put global setting_home_key_double_press ${shellQuote(home2x)}; echo HOME_2X=$home2x"
+                    } else if (app.isBlank()) {
+                        "settings put global setting_gesture_launch_on 0; settings delete global setting_gesture_launch_app 2>/dev/null || true; echo GESTURE_CLEARED=1"
+                    } else {
+                        "settings put global setting_gesture_launch_on 1; settings put global setting_gesture_launch_app ${shellQuote(app)}; echo GESTURE_APP=$app"
+                    }
+                }
+                "wrist" -> {
+                    val mute = args.optBoolean("muteOffBody", true)
+                    "settings put global mute_streams_affected ${if (mute) 1 else 0} 2>/dev/null || true; echo WRIST_MUTE=$mute"
+                }
                 else -> "echo TWEAK_APPLIED"
             }
         }
         "DIAGNOSTICS" -> when (args.optString("action", "snapshot")) {
             "logcat" -> "logcat -d -t ${args.optInt("lines", 150).coerceIn(20, 400)}"
-            "prefs_list" -> "su -c 'ls -la /data/user/0/com.samsung.android.wear.shealth/shared_prefs/ 2>/dev/null || echo NO_PREFS'"
+            "prefs_list" -> "su -c 'for f in /data/user/0/com.samsung.android.wear.shealth/shared_prefs/*.xml; do [ -f \"\$f\" ] || continue; " +
+                "case \"\$f\" in *Firebase*|*Analytics*|*firebase*) continue ;; esac; " +
+                "echo \"=== \$(basename \"\$f\") ===\"; grep -E \"<(boolean|int|long|string)\" \"\$f\" 2>/dev/null | head -n 30; done'"
             else -> "getprop ro.product.model; getprop ro.build.display.id; getprop ro.csc.sales_code; uptime; free -m"
         }
         "CSC_SPOOF" -> "echo SALES=\$(getprop ro.csc.sales_code); echo ISO=\$(getprop ro.csc.countryiso_code)"
@@ -1165,12 +1219,74 @@ class WatchAdbRepository(
             )
         }
         val res = shell.exec(
-            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"magisk --install-module $remoteZip\"; RC=\$?; rm -f $remoteZip; exit \$RC'",
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"PATH=/debug_ramdisk:/sbin:/system_ext/bin:\\\$PATH magisk --install-module $remoteZip\"; RC=\$?; rm -f $remoteZip; exit \$RC'",
             timeoutSec = 90L,
         )
-        val summary = if (res.ok) "Installed Magisk module on $serial (reboot watch to activate)" else "Magisk module install failed"
+        val detail = res.text.lines().lastOrNull { it.isNotBlank() }.orEmpty()
+        val summary = if (res.ok) {
+            "Installed Magisk module on $serial (reboot watch to activate)"
+        } else {
+            "Magisk module install failed${if (detail.isNotBlank()) ": $detail" else ""}"
+        }
         _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = summary, lastOutput = res.text) }
-        return res.ok to (res.text.ifBlank { summary })
+        return res.ok to summary
+    }
+
+    /** Executes curated One UI 8 Watch optimization script over ADB (telemetry freeze, 0.5x anim, Doze whitelist, phantom procs). */
+    fun optimizeWatch(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update {
+            it.copy(
+                busy = true,
+                installProgress = 0.35f,
+                installProgressLabel = "Optimizing watch performance, Doze & telemetry…",
+                statusText = "Optimizing watch ($serial)…",
+            )
+        }
+        val watchCmd = buildString {
+            append("su -c '")
+            append("settings put global window_animation_scale 0.5; ")
+            append("settings put global transition_animation_scale 0.5; ")
+            append("settings put global animator_duration_scale 0.5; ")
+            append("/system/bin/device_config set_sync_disabled_for_tests persistent 2>/dev/null || true; ")
+            append("/system/bin/device_config put activity_manager max_phantom_processes 2147483647 2>/dev/null || true; ")
+            append("settings put global settings_enable_monitor_phantom_procs false 2>/dev/null || true; ")
+            append("settings put global wear_activity_auto_resume_timeout_ms 2147483647 2>/dev/null || true; ")
+            append("settings put global wear_activity_auto_resume_timeout_set_by_user 1 2>/dev/null || true; ")
+            append("settings put global wifi_scan_always_enabled 0 2>/dev/null || true; ")
+            append("settings put global ble_scan_always_enabled 0 2>/dev/null || true; ")
+            append("settings put global low_power_trigger_level 0 2>/dev/null || true; ")
+            append("settings put global sys_storage_threshold_percentage 0 2>/dev/null || true; ")
+            append("settings put global adb_enabled 1 2>/dev/null || true; ")
+            append("settings put global adb_wifi_enabled 1 2>/dev/null || true; ")
+            append("settings put global adb_allowed_connection_time 0 2>/dev/null || true; ")
+            append("settings put global verifier_verify_adb_installs 0 2>/dev/null || true; ")
+            append("for p in cn.com.nameidi.wearbridge com.samsung.android.watch.cameracontroller com.samsung.android.shealthmonitor com.samsung.android.wear.shealth com.gw4root.adbkeeper; do ")
+            append("dumpsys deviceidle whitelist +\"\$p\" 2>/dev/null || true; ")
+            append("am set-standby-bucket \"\$p\" active 2>/dev/null || true; done; ")
+            append("pm grant com.gw4root.adbkeeper android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true; ")
+            append("for b in com.samsung.slsi.telephony.silentlogging com.samsung.android.watch.runestone.app com.android.adservices.api com.android.federatedcompute.services com.android.ondevicepersonalization.services com.sec.android.app.personalization com.samsung.android.aircommandmanager; do ")
+            append("pm path \"\$b\" >/dev/null 2>&1 && pm disable-user --user 0 \"\$b\" 2>/dev/null || true; done; ")
+            append("chmod -Rf 771 /data/local/tmp 2>/dev/null || true; ")
+            append("echo OPTIMIZE_OK=1'")
+        }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 40L)
+        val ok = res.ok && res.text.contains("OPTIMIZE_OK=1")
+        val summary = if (ok) {
+            "Watch optimized (0.5x anim, phantom procs off, Doze whitelist, telemetry frozen)"
+        } else {
+            "Watch optimize failed: ${res.text}"
+        }
+        _state.update {
+            it.copy(
+                busy = false,
+                installProgress = null,
+                installProgressLabel = "",
+                statusText = summary,
+                lastOutput = res.text,
+            )
+        }
+        return ok to summary
     }
 
     /** Query Magisk version, Zygisk/DenyList toggles, installed modules, `su` policies, and all watch apps. */
@@ -2507,6 +2623,8 @@ class WatchAdbRepository(
         private const val KEY_PAIR_ENDPOINT = "last_pair_endpoint"
         private const val KEY_PAIR_CODE = "last_pair_code"
         private const val KEY_WATCHHOOK_BYTES = "last_watchhook_bytes"
+        private const val KEY_SU_FILTER = "su_app_filter"
+        private const val KEY_SU_SHOW_SYSTEM = "su_show_system_apps"
         private const val WATCH_ROOT_DIR = "/sdcard/WearBridge/watch_root"
         private const val WATCHHOOK_PKG = "cn.com.nameidi.wearbridge"
         private val SAFE_ENDPOINT_REGEX = Regex("^[a-zA-Z0-9._-]+:[0-9]{1,5}$")

@@ -1019,6 +1019,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             AppUiAction.DismissWatchMagiskWebUi -> watchAdbRepository.dismissModuleWebUi()
+            is AppUiAction.SetWatchSuFilter -> watchAdbRepository.setWatchSuFilter(action.filter, action.showSystem)
+            AppUiAction.OptimizeWatch -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.optimizeWatch()
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("OPTIMIZE_WATCH")
+                }
+            }
             AppUiAction.RefreshWatchInstalledPackages -> runWatchAdbTask {
                 if (watchAdbRepository.state.value.connected) {
                     val pkgs = watchAdbRepository.refreshInstalledWatchPackages()

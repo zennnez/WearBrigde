@@ -1077,6 +1077,10 @@ fun WatchPluginToolkitSections(
             showGestureDialog = false
             dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "gesture", "launchApp" to comp))
         },
+        onSetHomeDoublePress = { comp ->
+            showGestureDialog = false
+            dispatch(WatchPluginCommand.SYSTEM_TWEAKS, argsObj("action" to "gesture", "homeDoublePress" to comp))
+        },
     )
 
     // Dialog 5: Single-Package Background Suppression
@@ -1666,33 +1670,61 @@ private fun CustomGestureDialog(
     onDismiss: () -> Unit,
     onSetAssistant: (component: String) -> Unit,
     onSetGestureApp: (component: String) -> Unit,
+    onSetHomeDoublePress: (component: String) -> Unit = {},
 ) {
     var component by remember(show) { mutableStateOf("") }
+    val presets = remember {
+        listOf(
+            "Camera" to "com.samsung.android.watch.cameracontroller",
+            "Wallet" to "com.google.android.apps.walletnfcrel",
+            "GPay" to "com.google.android.apps.nbu.paisa.user",
+            "Flashlight" to "com.samsung.android.watch.flashlight",
+            "Clear" to "",
+        )
+    }
     WindowDialog(
         show = show,
         title = "Custom Assistant & Gesture Launch",
-        summary = "Enter target package or component name (leave blank and submit to clear current binding).",
+        summary = "Pick a preset or enter target package/component (leave blank and submit to clear).",
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(WearBridgeTokens.ChipSpacing),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                presets.forEach { (label, target) ->
+                    ToolkitPresetChip(
+                        text = label,
+                        selected = component == target,
+                        onClick = { component = target },
+                    )
+                }
+            }
             ToolkitInputField(
                 value = component,
                 onValueChange = { component = it },
-                placeholder = "e.g. com.eg.android.AlipayGphone or blank to clear",
+                placeholder = "e.g. pkg or pkg/class (blank clears)",
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
-                    text = "Wrist Assistant",
+                    text = "Assistant",
                     onClick = { onSetAssistant(component.trim()) },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
                 TextButton(
-                    text = "Gesture App",
+                    text = "Gesture",
                     onClick = { onSetGestureApp(component.trim()) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+                TextButton(
+                    text = "Home 2x",
+                    onClick = { onSetHomeDoublePress(component.trim()) },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                 )

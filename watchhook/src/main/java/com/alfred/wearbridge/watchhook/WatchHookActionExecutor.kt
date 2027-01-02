@@ -33,15 +33,15 @@ object WatchHookActionExecutor {
             "SET_MODE" -> handleSetMode(args)
             "SET_TWEAKS" -> handleSetTweaks(args)
             "RUN_SHELL" -> handleRunShell(args)
-            "MAGISK_STATUS" -> handleMagiskStatus()
-            "MAGISK_MODULE_STATE" -> handleMagiskModuleState(args)
-            "MAGISK_SET_SETTING" -> handleMagiskSetSetting(args)
-            "MAGISK_SU_POLICY" -> handleMagiskSuPolicy(args)
+            "MAGISK_STATUS" -> handleMagiskStatus(context)
+            "MAGISK_MODULE_STATE" -> handleMagiskModuleState(context, args)
+            "MAGISK_SET_SETTING" -> handleMagiskSetSetting(context, args)
+            "MAGISK_SU_POLICY" -> handleMagiskSuPolicy(context, args)
             "REBOOT" -> handleReboot()
             "INSPECT_HOME" -> handleInspectHome()
             "SET_HOME" -> handleSetHome(args)
             "DUMP_PACKAGES" -> handleDumpPackages()
-            "INSTALL_MAGISK_MODULE_URL" -> handleInstallMagiskModuleUrl(args)
+            "INSTALL_MAGISK_MODULE_URL" -> handleInstallMagiskModuleUrl(context, args)
             "LSP_STATUS" -> handleLspStatus()
             "LSP_SET_MODULE" -> handleLspSetModule(args)
             "LSP_SET_SCOPE" -> handleLspSetScope(args)
@@ -238,16 +238,17 @@ object WatchHookActionExecutor {
         return ActionResult(res.ok, if (res.ok) "Shell command completed" else "Shell command failed", res.output)
     }
 
-    private fun handleMagiskStatus(): ActionResult {
+    private fun handleMagiskStatus(context: Context): ActionResult {
         val script = buildString {
             append("echo MAGISK_VER=\$(magisk -v 2>/dev/null || magisk -V 2>/dev/null || echo ''); ")
             append("echo ZYGISK=\$(magisk --sqlite \"SELECT value FROM settings WHERE key='zygisk';\" 2>/dev/null | head -n 1); ")
+            append("echo ZYGISK_DAEMON=\$(pidof zygiskd >/dev/null 2>&1 || pgrep -f \"rezygisk|zygiskd\" >/dev/null 2>&1; [ \$? -eq 0 ] && echo 1 || echo 0); ")
             append("echo DENYLIST=\$(magisk --sqlite \"SELECT value FROM settings WHERE key='denylist';\" 2>/dev/null | head -n 1); ")
             append("for d in /data/adb/modules/*; do [ -d \"\$d\" ] || continue; id=\$(basename \"\$d\"); ")
             append("name=\$(grep -m1 \"^name=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
             append("ver=\$(grep -m1 \"^version=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
             append("en=1; [ -f \"\$d/disable\" ] && en=0; rem=0; [ -f \"\$d/remove\" ] && rem=1; ")
-            append("web=0; [ -f \"\$d/webroot/index.html\" ] && web=1; ")
+            append("web=0; ([ -f \"\$d/webroot/index.html\" ] || [ -f \"\$d/webroot/index.htm\" ]) && web=1; ")
             append("echo \"MOD|\$id|\${name:-\$id}|\$ver|\$en|\$rem|\$web\"; done 2>/dev/null || true; ")
             append("magisk --sqlite \"SELECT uid,policy FROM policies ORDER BY uid;\" 2>/dev/null | sed 's/^/POL|/' || true; ")
             append("pm list packages -3 2>/dev/null | sed 's/^/USR|/' || true; ")
@@ -256,7 +257,8 @@ object WatchHookActionExecutor {
         val res = execSu(script)
         val lines = res.output.lines()
         val magiskVer = lines.firstOrNull { it.startsWith("MAGISK_VER=") }?.substringAfter('=')?.trim().orEmpty()
-        val zygisk = lines.firstOrNull { it.startsWith("ZYGISK=") }?.substringAfter("value=")?.trim() == "1"
+        val magiskZygisk = lines.firstOrNull { it.startsWith("ZYGISK=") }?.substringAfter("value=")?.trim() == "1"
+        val zygiskDaemon = lines.firstOrNull { it.startsWith("ZYGISK_DAEMON=") }?.substringAfter('=')?.trim() == "1"
         val denylist = lines.firstOrNull { it.startsWith("DENYLIST=") }?.substringAfter("value=")?.trim() == "1"
         val userPkgs = lines.filter { it.startsWith("USR|") }
             .map { it.removePrefix("USR|").removePrefix("package:").trim() }
@@ -269,22 +271,34 @@ object WatchHookActionExecutor {
         }
         val uidToPkg = mutableMapOf<Int, String>()
         pkgUidPairs.forEach { (pkg, uid) -> if (uid !in uidToPkg) uidToPkg[uid] = pkg }
+        var zygiskFromModule = false
         val modulesArr = JSONArray()
         lines.filter { it.startsWith("MOD|") }.forEach { line ->
             val parts = line.split('|')
             if (parts.size >= 6) {
                 val id = parts[1].trim()
+                val enabled = parts[4].trim() == "1"
+                if (enabled && (
+                        id.contains("rezygisk", ignoreCase = true) ||
+                            id.contains("zygisksu", ignoreCase = true) ||
+                            id.contains("zygisknext", ignoreCase = true) ||
+                            id.contains("neozygisk", ignoreCase = true)
+                        )
+                ) {
+                    zygiskFromModule = true
+                }
                 modulesArr.put(
                     JSONObject()
                         .put("id", id)
                         .put("name", parts[2].trim().ifEmpty { id })
                         .put("version", parts[3].trim())
-                        .put("enabled", parts[4].trim() == "1")
+                        .put("enabled", enabled)
                         .put("pendingRemove", parts[5].trim() == "1")
                         .put("hasWebUi", parts.getOrNull(6)?.trim() == "1"),
                 )
             }
         }
+        val zygisk = magiskZygisk || zygiskDaemon || zygiskFromModule
         val policyByUid = mutableMapOf<Int, Int>()
         val policiesArr = JSONArray()
         lines.filter { it.startsWith("POL|") }.forEach { line ->
@@ -301,12 +315,17 @@ object WatchHookActionExecutor {
                 )
             }
         }
+        val pm = context.packageManager
         val appsArr = JSONArray()
         pkgUidPairs.distinctBy { it.first }.forEach { (pkg, uid) ->
+            val label = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault("").trim()
             appsArr.put(
                 JSONObject()
                     .put("u", uid)
                     .put("p", pkg)
+                    .put("n", label)
                     .put("s", pkg !in userPkgs)
                     .put("g", policyByUid[uid] == 2),
             )
@@ -328,7 +347,7 @@ object WatchHookActionExecutor {
         return ActionResult(ok, summary, payload)
     }
 
-    private fun handleMagiskModuleState(args: JSONObject): ActionResult {
+    private fun handleMagiskModuleState(context: Context, args: JSONObject): ActionResult {
         val moduleId = args.optString("moduleId", "").trim()
         if (!moduleId.matches(Regex("[A-Za-z0-9._-]+"))) {
             return ActionResult(false, "Invalid module id: $moduleId", "")
@@ -342,13 +361,13 @@ object WatchHookActionExecutor {
                 add(if (args.optBoolean("remove")) "touch \"$dir/remove\"" else "rm -f \"$dir/remove\"")
             }
         }.joinToString(" && ")
-        if (ops.isEmpty()) return handleMagiskStatus()
+        if (ops.isEmpty()) return handleMagiskStatus(context)
         val res = execSu("test -d \"$dir\" && $ops")
         if (!res.ok) return ActionResult(false, "Failed updating $moduleId", res.output)
-        return handleMagiskStatus()
+        return handleMagiskStatus(context)
     }
 
-    private fun handleMagiskSetSetting(args: JSONObject): ActionResult {
+    private fun handleMagiskSetSetting(context: Context, args: JSONObject): ActionResult {
         val key = args.optString("key", "").trim()
         if (key != "zygisk" && key != "denylist") {
             return ActionResult(false, "Unsupported Magisk setting: $key", "")
@@ -356,10 +375,10 @@ object WatchHookActionExecutor {
         val v = if (args.optBoolean("enabled", false)) 1 else 0
         val res = execSu("magisk --sqlite \"REPLACE INTO settings(key,value) VALUES('$key',$v);\"")
         if (!res.ok) return ActionResult(false, "Failed updating $key", res.output)
-        return handleMagiskStatus()
+        return handleMagiskStatus(context)
     }
 
-    private fun handleMagiskSuPolicy(args: JSONObject): ActionResult {
+    private fun handleMagiskSuPolicy(context: Context, args: JSONObject): ActionResult {
         val pkg = args.optString("packageName", "").trim()
         var uid = args.optInt("uid", -1)
         if (uid <= 0 && pkg.matches(Regex("[A-Za-z0-9._]+"))) {
@@ -374,7 +393,7 @@ object WatchHookActionExecutor {
         }
         val res = execSu("magisk --sqlite \"$sql\"")
         if (!res.ok) return ActionResult(false, "Failed updating su policy", res.output)
-        return handleMagiskStatus()
+        return handleMagiskStatus(context)
     }
 
     private fun handleReboot(): ActionResult {
@@ -415,7 +434,7 @@ object WatchHookActionExecutor {
         return ActionResult(res.ok, "Dumped watch packages (BT)", res.output)
     }
 
-    private fun handleInstallMagiskModuleUrl(args: JSONObject): ActionResult {
+    private fun handleInstallMagiskModuleUrl(context: Context, args: JSONObject): ActionResult {
         val url = args.optString("url", "").trim()
         if (!url.startsWith("https://")) {
             return ActionResult(false, "Invalid module URL", "")
@@ -436,7 +455,7 @@ object WatchHookActionExecutor {
             if (!res.ok) {
                 ActionResult(false, "Module install failed: ${res.output}", res.output)
             } else {
-                handleMagiskStatus()
+                handleMagiskStatus(context)
             }
         } catch (t: Throwable) {
             tmpZip.delete()

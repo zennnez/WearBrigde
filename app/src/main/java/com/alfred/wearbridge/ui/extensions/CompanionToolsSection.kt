@@ -88,6 +88,8 @@ fun CompanionToolsSection(
     var showAdbShellDialog by remember { mutableStateOf(false) }
     var showDebloatPresetsDialog by remember { mutableStateOf(false) }
     var showCustomLauncherDialog by remember { mutableStateOf(false) }
+    var showWatchHookSuiteDialog by remember { mutableStateOf(false) }
+    var selectedTweakCategory by remember { mutableStateOf<WatchTweakCategory?>(null) }
 
     val archiveTitle = when {
         state.isXiaomiRom && !hasCustomDir -> "Auto-Import to Mi Sound Recorder"
@@ -340,6 +342,54 @@ fun CompanionToolsSection(
 
         Column {
             SectionHeader(
+                title = "Watch System Tweaks & WatchHook",
+                subtitle = "WatchHook LSPosed, Tap & Pay, and categorized Wear OS root/ADB tweaks",
+            )
+            Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+            SurfaceCard {
+                BridgeActionRow(
+                    title = "WatchHook LSPosed, CSC & Tap-to-Pay",
+                    summary = "Cam Unlock, Bootloader/Samsung Spoof, SHM Unlock, OTA Blocker, CSC & Google Wallet/Pay remap",
+                    summaryMaxLines = 2,
+                    onClick = { showWatchHookSuiteDialog = true },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = WatchTweakCategory.APPS.title,
+                    summary = WatchTweakCategory.APPS.subtitle,
+                    summaryMaxLines = 2,
+                    enabled = watchCommandReady,
+                    onClick = { selectedTweakCategory = WatchTweakCategory.APPS },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = WatchTweakCategory.CHARGING_DISPLAY.title,
+                    summary = WatchTweakCategory.CHARGING_DISPLAY.subtitle,
+                    summaryMaxLines = 2,
+                    enabled = watchCommandReady,
+                    onClick = { selectedTweakCategory = WatchTweakCategory.CHARGING_DISPLAY },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = WatchTweakCategory.NETWORK_BT.title,
+                    summary = WatchTweakCategory.NETWORK_BT.subtitle,
+                    summaryMaxLines = 2,
+                    enabled = watchCommandReady,
+                    onClick = { selectedTweakCategory = WatchTweakCategory.NETWORK_BT },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = WatchTweakCategory.ADB_SYSTEM.title,
+                    summary = WatchTweakCategory.ADB_SYSTEM.subtitle,
+                    summaryMaxLines = 2,
+                    enabled = watchCommandReady,
+                    onClick = { selectedTweakCategory = WatchTweakCategory.ADB_SYSTEM },
+                )
+            }
+        }
+
+        Column {
+            SectionHeader(
                 title = "Watch Plugin & Firmware",
                 subtitle = state.environment.report.pluginVersion?.let { "Plugin $it" },
             )
@@ -492,6 +542,21 @@ fun CompanionToolsSection(
             showCustomLauncherDialog = false
             onAction(AppUiAction.RunWatchAdbCommand("am start -a android.settings.HOME_SETTINGS", asRoot = false))
         },
+    )
+
+    WatchRootLspSuiteDialog(
+        show = showWatchHookSuiteDialog,
+        adbConnected = adbReady,
+        watchHook = state.watchHook,
+        onDismiss = { showWatchHookSuiteDialog = false },
+        onAction = onAction,
+    )
+
+    WatchOsTweaksDialog(
+        category = selectedTweakCategory,
+        watchCommandReady = watchCommandReady,
+        onDismiss = { selectedTweakCategory = null },
+        onAction = onAction,
     )
 }
 

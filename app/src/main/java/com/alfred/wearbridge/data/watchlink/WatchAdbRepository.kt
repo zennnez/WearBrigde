@@ -47,6 +47,7 @@ data class WatchMagiskSuPolicy(
 data class WatchSuApp(
     val uid: Int,
     val packageName: String,
+    val appName: String = "",
     val isSystem: Boolean = false,
     val granted: Boolean = false,
 )
@@ -930,12 +931,13 @@ class WatchAdbRepository(
             append("PATH=/debug_ramdisk:/sbin:/system_ext/bin:\$PATH; ")
             append("echo MAGISK_VER=\$(su -c 'magisk -v 2>/dev/null || magisk -V 2>/dev/null' 2>/dev/null || magisk -v 2>/dev/null || echo ''); ")
             append("echo ZYGISK=\$(su -c \"magisk --sqlite \\\"SELECT value FROM settings WHERE key='zygisk';\\\"\" 2>/dev/null | head -n 1); ")
+            append("echo ZYGISK_DAEMON=\$(su -c 'pidof zygiskd >/dev/null 2>&1 || pgrep -f \"rezygisk|zygiskd\" >/dev/null 2>&1; [ \$? -eq 0 ] && echo 1 || echo 0' 2>/dev/null | head -n 1); ")
             append("echo DENYLIST=\$(su -c \"magisk --sqlite \\\"SELECT value FROM settings WHERE key='denylist';\\\"\" 2>/dev/null | head -n 1); ")
             append("su -c 'for d in /data/adb/modules/*; do [ -d \"\$d\" ] || continue; id=\$(basename \"\$d\"); ")
             append("name=\$(grep -m1 \"^name=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
             append("ver=\$(grep -m1 \"^version=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
             append("en=1; [ -f \"\$d/disable\" ] && en=0; rem=0; [ -f \"\$d/remove\" ] && rem=1; ")
-            append("web=0; [ -f \"\$d/webroot/index.html\" ] && web=1; ")
+            append("web=0; ([ -f \"\$d/webroot/index.html\" ] || [ -f \"\$d/webroot/index.htm\" ]) && web=1; ")
             append("echo \"MOD|\$id|\${name:-\$id}|\$ver|\$en|\$rem|\$web\"; done' 2>/dev/null || true; ")
             append("su -c 'magisk --sqlite \"SELECT uid,policy FROM policies ORDER BY uid;\"' 2>/dev/null | sed 's/^/POL|/' || true; ")
             append("pm list packages -3 2>/dev/null | sed 's/^/USR|/' || true; ")
@@ -944,7 +946,8 @@ class WatchAdbRepository(
         val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 25L)
         val lines = res.text.lines()
         val magiskVer = lines.firstOrNull { it.startsWith("MAGISK_VER=") }?.substringAfter('=')?.trim().orEmpty()
-        val zygisk = lines.firstOrNull { it.startsWith("ZYGISK=") }?.substringAfter("value=")?.trim() == "1"
+        val magiskZygisk = lines.firstOrNull { it.startsWith("ZYGISK=") }?.substringAfter("value=")?.trim() == "1"
+        val zygiskDaemon = lines.firstOrNull { it.startsWith("ZYGISK_DAEMON=") }?.substringAfter('=')?.trim() == "1"
         val denylist = lines.firstOrNull { it.startsWith("DENYLIST=") }?.substringAfter("value=")?.trim() == "1"
         val userPkgs = lines.filter { it.startsWith("USR|") }
             .map { it.removePrefix("USR|").removePrefix("package:").trim() }
@@ -981,12 +984,22 @@ class WatchAdbRepository(
                 policy = pol,
             )
         }
+        val zygisk = magiskZygisk || zygiskDaemon || modules.any {
+            it.enabled && (
+                it.id.contains("rezygisk", ignoreCase = true) ||
+                    it.id.contains("zygisksu", ignoreCase = true) ||
+                    it.id.contains("zygisknext", ignoreCase = true) ||
+                    it.id.contains("neozygisk", ignoreCase = true)
+                )
+        }
+        val existingLabels = _state.value.watchSuApps.associate { it.packageName to it.appName }
         val suApps = pkgUidPairs
             .distinctBy { it.first }
             .map { (pkg, uid) ->
                 WatchSuApp(
                     uid = uid,
                     packageName = pkg,
+                    appName = existingLabels[pkg].orEmpty(),
                     isSystem = pkg !in userPkgs,
                     granted = policyByUid[uid] == 2,
                 )
@@ -1024,8 +1037,10 @@ class WatchAdbRepository(
         _state.update { it.copy(busy = true, statusText = "Loading WebUI for $moduleId…") }
         val extractCmd = "rm -rf ${shellQuote(outDir.absolutePath)} && mkdir -p ${shellQuote(outDir.absolutePath)} && " +
             "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} exec-out " +
-            shellQuote("su -c 'tar -C /data/adb/modules/$moduleId/webroot -cf - .'") +
+            shellQuote("su -c 'tar -C /data/adb/modules/$moduleId/webroot -cf - . 2>/dev/null' 2>/dev/null") +
             " | tar -xf - -C ${shellQuote(outDir.absolutePath)} && " +
+            "if [ ! -f ${shellQuote("${outDir.absolutePath}/index.html")} ] && [ -f ${shellQuote("${outDir.absolutePath}/index.htm")} ]; then " +
+            "cp ${shellQuote("${outDir.absolutePath}/index.htm")} ${shellQuote("${outDir.absolutePath}/index.html")}; fi && " +
             "chmod -R a+rX ${shellQuote(outDir.absolutePath)} && test -f ${shellQuote("${outDir.absolutePath}/index.html")}"
         val res = shell.exec(extractCmd, timeoutSec = 20L)
         _state.update { it.copy(busy = false) }

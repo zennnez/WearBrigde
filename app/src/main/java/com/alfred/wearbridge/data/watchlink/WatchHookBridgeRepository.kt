@@ -246,6 +246,7 @@ class WatchHookBridgeRepository(
                                     WatchSuApp(
                                         uid = uid,
                                         packageName = pkg,
+                                        appName = a.optString("n", "").trim(),
                                         isSystem = a.optBoolean("s", false),
                                         granted = a.optBoolean("g", false),
                                     ),

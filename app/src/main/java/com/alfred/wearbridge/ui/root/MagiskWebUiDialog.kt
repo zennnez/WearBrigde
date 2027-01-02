@@ -2,11 +2,16 @@ package com.alfred.wearbridge.ui.root
 
 import android.annotation.SuppressLint
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import java.io.ByteArrayInputStream
+import java.io.FileInputStream
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,9 +51,8 @@ internal fun MagiskWebUiDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = WearBridgeTheme.colors
-    val indexUrl = remember(webRootDir) {
-        "file://${File(webRootDir, "index.html").absolutePath}"
-    }
+    val webRootFile = remember(webRootDir) { File(webRootDir).canonicalFile }
+    val indexUrl = "https://mui.kernelsu.org/index.html"
     var webViewRef: WebView? = remember { null }
 
     DisposableEffect(Unit) {
@@ -78,7 +82,58 @@ internal fun MagiskWebUiDialog(
                         settings.allowFileAccessFromFileURLs = true
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         webChromeClient = WebChromeClient()
-                        webViewClient = WebViewClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): WebResourceResponse? {
+                                val uri = request?.url ?: return super.shouldInterceptRequest(view, request)
+                                if (uri.host != "mui.kernelsu.org") {
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+                                val rawPath = (uri.path ?: "/").trimStart('/')
+                                if (rawPath == "internal/insets.css") {
+                                    val css = ":root { --window-inset-top: 0px; --window-inset-bottom: 0px; }\n"
+                                    return WebResourceResponse(
+                                        "text/css",
+                                        "utf-8",
+                                        200,
+                                        "OK",
+                                        mapOf("Access-Control-Allow-Origin" to "*"),
+                                        ByteArrayInputStream(css.toByteArray()),
+                                    )
+                                }
+                                val relPath = rawPath.ifEmpty { "index.html" }
+                                val target = File(webRootFile, relPath).canonicalFile
+                                if (!target.path.startsWith(webRootFile.path) || !target.isFile) {
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+                                val mime = when (target.extension.lowercase()) {
+                                    "html", "htm" -> "text/html"
+                                    "js", "mjs" -> "application/javascript"
+                                    "css" -> "text/css"
+                                    "json" -> "application/json"
+                                    "svg" -> "image/svg+xml"
+                                    "png" -> "image/png"
+                                    "jpg", "jpeg" -> "image/jpeg"
+                                    "webp" -> "image/webp"
+                                    "woff2" -> "font/woff2"
+                                    "woff" -> "font/woff"
+                                    "ttf" -> "font/ttf"
+                                    else -> MimeTypeMap.getSingleton()
+                                        .getMimeTypeFromExtension(target.extension.lowercase())
+                                        ?: "application/octet-stream"
+                                }
+                                return WebResourceResponse(
+                                    mime,
+                                    "utf-8",
+                                    200,
+                                    "OK",
+                                    mapOf("Access-Control-Allow-Origin" to "*"),
+                                    FileInputStream(target),
+                                )
+                            }
+                        }
                         addJavascriptInterface(
                             object {
                                 @JavascriptInterface

@@ -72,12 +72,10 @@ fun RootScreen(
     val watchHook = state.watchHook
     val watchPlugin = state.watchPlugin
     val watchTelemetry = state.watchTelemetry
-    val pluginUpdate = state.watchPluginUpdate
     val adbReady = adb.connected && !adb.busy
     val watchTelemetryConnected = watchTelemetry.connectionType.isConnected
     val isBtConnected = watchTelemetryConnected || watchPlugin.connected
     val canWatchLink = watchPlugin.connected && !watchPlugin.executing && !watchPlugin.silentApkUploading
-    val canWatchAutomation = canWatchLink || adbReady
     val adbHint = if (adbReady) null else "Connect Watch Wireless ADB first"
     val hookReady = !watchHook.busy
     val magiskBtReady = isBtConnected && watchHook.moduleInstalled && hookReady && !adb.busy
@@ -88,9 +86,7 @@ fun RootScreen(
     var showAdbConnectDialog by remember { mutableStateOf(false) }
 
     var suAppFilter by remember { mutableStateOf("") }
-    var showSystemSuApps by remember { mutableStateOf(false) }
-    var cscInput by remember(watchHook.cscSpoofCode) { mutableStateOf(watchHook.cscSpoofCode) }
-    var customPayPkg by remember(watchHook.remapPayButtonPkg) { mutableStateOf(watchHook.remapPayButtonPkg) }
+    var showSystemSuApps by remember { mutableStateOf(true) }
 
     val magiskModulePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -104,14 +100,8 @@ fun RootScreen(
         if (!adb.busy && !adb.connected) {
             onAction(AppUiAction.RefreshWatchAdb)
         }
-        if (!watchPlugin.isRefreshing && !watchPlugin.connected) {
-            onAction(AppUiAction.RefreshWatchPlugin)
-        }
         if (!watchHook.busy && isBtConnected) {
             onAction(AppUiAction.RefreshWatchHookStatus)
-        }
-        if (!pluginUpdate.hasChecked && !pluginUpdate.isChecking) {
-            onAction(AppUiAction.CheckWatchPluginUpdate(manual = false))
         }
     }
 
@@ -254,46 +244,6 @@ fun RootScreen(
             }
         }
 
-        item(key = "watchlink_bridge_card") {
-            Column {
-                SectionHeader(
-                    title = "WatchLink Plugin (Bluetooth Bridge)",
-                    subtitle = when {
-                        watchPlugin.connected ->
-                            "Connected · ${watchPlugin.appVersion.ifBlank { "Active" }} (${watchPlugin.model.ifBlank { "Watch" }})"
-                        pluginUpdate.installedVersion != null ->
-                            "Last pushed v${pluginUpdate.installedVersion} · Open DirtyFrag on watch or reinstall"
-                        else -> "Not installed or not active on watch"
-                    },
-                )
-                Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
-                SurfaceCard {
-                    BridgeActionRow(
-                        title = if (pluginUpdate.isBusy) "Pushing WatchLink Plugin…" else "Install / Push WatchLink Plugin",
-                        summary = when {
-                            adbReady ->
-                                "Watch ADB ready — installs silently via ${if (adb.watchRootActive) "Watch Root" else "ADB"} & auto-launches"
-                            state.isRootGranted ->
-                                "Phone Root ready — wakes Watch Plugin & pushes APK over Bluetooth (tap Install on watch)"
-                            else ->
-                                "Downloads & pushes WearDirtyFrag APK over Bluetooth (tap Install on watch)"
-                        },
-                        summaryMaxLines = 2,
-                        enabled = !pluginUpdate.isBusy,
-                        onClick = { onAction(AppUiAction.InstallWatchPluginUpdate(forceRedownload = false)) },
-                    )
-                    CardDivider()
-                    BridgeActionRow(
-                        title = "Ping WatchLink (Bluetooth Data Layer)",
-                        summary = watchPlugin.statusText,
-                        summaryMaxLines = 2,
-                        enabled = !watchPlugin.isRefreshing,
-                        onClick = { onAction(AppUiAction.RefreshWatchPlugin) },
-                    )
-                }
-            }
-        }
-
         if (!isWatchRooted) {
             item(key = "watch_rooting_actions") {
                 Column {
@@ -353,8 +303,9 @@ fun RootScreen(
                 val filteredApps = remember(adb.watchSuApps, suAppFilter, showSystemSuApps) {
                     val q = suAppFilter.trim().lowercase()
                     adb.watchSuApps.filter { app ->
+                        val displayName = app.appName.ifBlank { formatPackageLabel(app.packageName) }
                         (showSystemSuApps || !app.isSystem || app.granted) &&
-                            (q.isEmpty() || app.packageName.lowercase().contains(q))
+                            (q.isEmpty() || displayName.lowercase().contains(q) || app.packageName.lowercase().contains(q))
                     }
                 }
                 Column {
@@ -591,17 +542,20 @@ fun RootScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
+                                                    val displayName = app.appName.ifBlank { formatPackageLabel(app.packageName) }
                                                     Text(
-                                                        text = app.packageName,
-                                                        style = type.monoMeta,
+                                                        text = displayName,
+                                                        style = type.body,
                                                         color = colors.inkPrimary,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
                                                     Text(
-                                                        text = "UID ${app.uid}${if (app.isSystem) " · System" else " · User"}",
-                                                        style = type.caption,
+                                                        text = "${app.packageName} · UID ${app.uid}${if (app.isSystem) " · System" else " · User"}",
+                                                        style = type.monoMeta,
                                                         color = colors.inkTertiary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                     )
                                                 }
                                                 StatusPill(
@@ -831,247 +785,6 @@ fun RootScreen(
                     }
                 }
             }
-
-            item(key = "watch_lsp_and_root_hooks") {
-                Column {
-                    SectionHeader(
-                        title = "WatchHook LSPosed & Root Controls",
-                        subtitle = "Module: ${if (watchHook.moduleActive) "LSPosed Active" else if (watchHook.moduleInstalled) "Installed" else "Not pushed"} · NFC: ${if (watchHook.nfcOn) "ON" else "OFF"}",
-                    )
-                    Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
-                    SurfaceCard {
-                        Column(
-                            modifier = Modifier.padding(WearBridgeTokens.CardPadding),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = watchHook.statusText,
-                                style = type.monoMeta,
-                                color = colors.inkSecondary,
-                            )
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ActionChip(
-                                    text = "Push WatchHook APK (ADB)",
-                                    prominent = !watchHook.moduleInstalled,
-                                    enabled = adbReady && hookReady,
-                                    onClick = { onAction(AppUiAction.PushWatchHookModule) },
-                                )
-                                ActionChip(
-                                    text = "Sync & Restart Targets",
-                                    prominent = watchHook.moduleInstalled,
-                                    enabled = hookReady,
-                                    onClick = { onAction(AppUiAction.SyncWatchHookSettings) },
-                                )
-                                ActionChip(
-                                    text = "Prep Watch Camera",
-                                    enabled = hookReady,
-                                    onClick = { onAction(AppUiAction.PrepWatchCameraController) },
-                                )
-                                ActionChip(
-                                    text = "Backup Boot & State (ADB)",
-                                    enabled = adbReady && hookReady,
-                                    onClick = { onAction(AppUiAction.BackupRootedWatchPartitions) },
-                                )
-                            }
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ActionChip(
-                                    text = "Cam Unlock: ${if (watchHook.unlockCameraController) "ON" else "OFF"}",
-                                    prominent = watchHook.unlockCameraController,
-                                    accentColor = if (watchHook.unlockCameraController) colors.primary else colors.inkSecondary,
-                                    enabled = hookReady,
-                                    onClick = {
-                                        onAction(
-                                            AppUiAction.ToggleWatchHookSetting(
-                                                "unlockCameraController",
-                                                !watchHook.unlockCameraController,
-                                            ),
-                                        )
-                                    },
-                                )
-                                ActionChip(
-                                    text = "Bootloader Spoof: ${if (watchHook.spoofLockedBootloader) "ON" else "OFF"}",
-                                    prominent = watchHook.spoofLockedBootloader,
-                                    accentColor = if (watchHook.spoofLockedBootloader) colors.primary else colors.inkSecondary,
-                                    enabled = hookReady,
-                                    onClick = {
-                                        onAction(
-                                            AppUiAction.ToggleWatchHookSetting(
-                                                "spoofLockedBootloader",
-                                                !watchHook.spoofLockedBootloader,
-                                            ),
-                                        )
-                                    },
-                                )
-                                ActionChip(
-                                    text = "SHM Unlock: ${if (watchHook.unlockWatchShm) "ON" else "OFF"}",
-                                    prominent = watchHook.unlockWatchShm,
-                                    accentColor = if (watchHook.unlockWatchShm) colors.primary else colors.inkSecondary,
-                                    enabled = hookReady,
-                                    onClick = {
-                                        onAction(
-                                            AppUiAction.ToggleWatchHookSetting(
-                                                "unlockWatchShm",
-                                                !watchHook.unlockWatchShm,
-                                            ),
-                                        )
-                                    },
-                                )
-                                ActionChip(
-                                    text = "Spoof Samsung: ${if (watchHook.spoofManufacturerSamsung) "ON" else "OFF"}",
-                                    prominent = watchHook.spoofManufacturerSamsung,
-                                    accentColor = if (watchHook.spoofManufacturerSamsung) colors.primary else colors.inkSecondary,
-                                    enabled = hookReady,
-                                    onClick = {
-                                        onAction(
-                                            AppUiAction.ToggleWatchHookSetting(
-                                                "spoofManufacturerSamsung",
-                                                !watchHook.spoofManufacturerSamsung,
-                                            ),
-                                        )
-                                    },
-                                )
-                                ActionChip(
-                                    text = if (watchHook.fotaBlocked) "Restore Watch OTA" else "Block Watch OTA",
-                                    accentColor = if (watchHook.fotaBlocked) colors.warning else colors.inkSecondary,
-                                    enabled = hookReady,
-                                    onClick = { onAction(AppUiAction.ToggleWatchOtaBlocker(!watchHook.fotaBlocked)) },
-                                )
-                                ActionChip(
-                                    text = "0.5x Anim + 30s Screen",
-                                    enabled = hookReady,
-                                    onClick = { onAction(AppUiAction.SetWatchTweaks(animScale = 0.5, screenTimeoutMs = 30_000L)) },
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                RootMonoInputField(
-                                    value = cscInput,
-                                    onValueChange = { cscInput = it },
-                                    placeholder = "Watch CSC spoof (KOO, XAA, INS, blank=off)",
-                                    modifier = Modifier.weight(1f),
-                                )
-                                ActionChip(
-                                    text = "Set CSC",
-                                    enabled = hookReady,
-                                    onClick = { onAction(AppUiAction.SetWatchHookCsc(cscInput.trim())) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "watch_payment_remap") {
-                Column {
-                    SectionHeader(
-                        title = "Watch Tap & Pay & Hardware Button",
-                        subtitle = "Active: ${watchHook.defaultPaymentComponent.ifBlank { "default" }} · Pay button: ${watchHook.remapPayButtonPkg.ifBlank { "Stock Samsung Pay" }}",
-                    )
-                    Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
-                    SurfaceCard {
-                        Column(
-                            modifier = Modifier.padding(WearBridgeTokens.CardPadding),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ActionChip(
-                                    text = "Use Google Wallet",
-                                    enabled = hookReady,
-                                    onClick = {
-                                        onAction(
-                                            AppUiAction.SetWatchPaymentApp(
-                                                packageName = PackageNames.GOOGLE_WALLET,
-                                                component = "com.google.android.apps.walletnfcrel/com.google.android.gms.tapandpay.hce.service.TpHceService",
-                                                remapPayButton = true,
-                                            ),
-                                        )
-                                    },
-                                )
-                                ActionChip(
-                                    text = "Use Google Pay",
-                                    enabled = hookReady,
-                                    onClick = {
-                                        onAction(
-                                            AppUiAction.SetWatchPaymentApp(
-                                                packageName = PackageNames.GOOGLE_PAY,
-                                                component = "",
-                                                remapPayButton = true,
-                                            ),
-                                        )
-                                    },
-                                )
-                                ActionChip(
-                                    text = "Use Samsung Pay",
-                                    enabled = hookReady,
-                                    onClick = {
-                                        onAction(
-                                            AppUiAction.SetWatchPaymentApp(
-                                                packageName = PackageNames.SPAY_GEAR,
-                                                component = "",
-                                                remapPayButton = true,
-                                            ),
-                                        )
-                                    },
-                                )
-                                ActionChip(
-                                    text = "Query HCE Apps",
-                                    enabled = hookReady,
-                                    onClick = { onAction(AppUiAction.QueryWatchPaymentApps) },
-                                )
-                                for (svc in watchHook.hceServices.take(6)) {
-                                    val pkg = svc.substringBefore('/')
-                                    ActionChip(
-                                        text = "Set ${pkg.substringAfterLast('.')}",
-                                        enabled = hookReady,
-                                        onClick = {
-                                            onAction(
-                                                AppUiAction.SetWatchPaymentApp(
-                                                    packageName = pkg,
-                                                    component = svc,
-                                                    remapPayButton = true,
-                                                ),
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                RootMonoInputField(
-                                    value = customPayPkg,
-                                    onValueChange = { customPayPkg = it },
-                                    placeholder = "Custom Pay button remap pkg (blank=stock)",
-                                    modifier = Modifier.weight(1f),
-                                )
-                                ActionChip(
-                                    text = "Remap",
-                                    enabled = hookReady,
-                                    onClick = { onAction(AppUiAction.SetWatchPayButtonRemap(customPayPkg.trim())) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         if (isWatchRooted) {
@@ -1184,4 +897,14 @@ private fun RootMonoInputField(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+private fun formatPackageLabel(pkg: String): String {
+    val raw = pkg.substringAfterLast('.').ifBlank { pkg }
+    return raw
+        .replace('_', ' ')
+        .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+        .split(' ')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { part -> part.replaceFirstChar { it.uppercaseChar() } }
 }

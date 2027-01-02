@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -2334,6 +2336,18 @@ internal fun WatchRootLspSuiteDialog(
                     },
                 )
                 ToolkitCommandChip(
+                    text = "Spoof Samsung: ${if (watchHook.spoofManufacturerSamsung) "ON" else "OFF"}",
+                    enabled = ready,
+                    onClick = {
+                        onAction(
+                            AppUiAction.ToggleWatchHookSetting(
+                                "spoofManufacturerSamsung",
+                                !watchHook.spoofManufacturerSamsung,
+                            ),
+                        )
+                    },
+                )
+                ToolkitCommandChip(
                     text = "Block Watch OTA",
                     enabled = ready,
                     onClick = { onAction(AppUiAction.ToggleWatchOtaBlocker(true)) },
@@ -2387,6 +2401,394 @@ internal fun WatchRootLspSuiteDialog(
                 )
             }
         }
+    }
+}
+
+internal enum class WatchTweakCategory(
+    val title: String,
+    val subtitle: String,
+) {
+    APPS(
+        title = "Apps, Background & Permissions",
+        subtitle = "Phantom process killer, auto-resume timeout, file picker & permission auto-revoke",
+    ),
+    CHARGING_DISPLAY(
+        title = "Charging, Sounds & Display",
+        subtitle = "System sounds, charging vibration/animation, animation scale & screen timeout",
+    ),
+    NETWORK_BT(
+        title = "Network, Wi-Fi & Bluetooth",
+        subtitle = "Captive portal, aggressive Wi-Fi, Hi-Perf region & Bluetooth AAC tuning",
+    ),
+    ADB_SYSTEM(
+        title = "ADB & Misc System",
+        subtitle = "Prevent ADB auth revocation, network ADB 5555 & storage/tethering tweaks",
+    ),
+}
+
+@Composable
+internal fun WatchOsTweaksDialog(
+    category: WatchTweakCategory?,
+    watchCommandReady: Boolean,
+    onDismiss: () -> Unit,
+    onAction: (AppUiAction) -> Unit,
+) {
+    if (category == null) return
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    var permPkg by remember(category) { mutableStateOf("") }
+    var wifiCountry by remember(category) { mutableStateOf("AU") }
+
+    WindowDialog(
+        show = true,
+        title = category.title,
+        summary = category.subtitle,
+        onDismissRequest = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            when (category) {
+                WatchTweakCategory.APPS -> {
+                    WatchTweakItem(
+                        title = "Stop Killing Background Apps (Root)",
+                        summary = "Disables phantom process monitor & cached apps freezer via device_config + settings",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "/system/bin/device_config set_sync_disabled_for_tests persistent; " +
+                                        "/system/bin/device_config put activity_manager max_phantom_processes 2147483647; " +
+                                        "settings put global settings_enable_monitor_phantom_procs false; " +
+                                        "/system/bin/device_config put activity_manager_native_boot use_freezer false; " +
+                                        "settings put global cached_apps_freezer disabled; " +
+                                        "settings put global end_action_app_error 0; " +
+                                        "settings put secure secure_overlay_settings 1; echo BG_KILLER_RELAXED",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    WatchTweakItem(
+                        title = "Prevent Bounce-Back to Watch Face",
+                        summary = "Sets wear_activity_auto_resume_timeout_ms to max so apps stay open",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "settings put global wear_activity_auto_resume_timeout_ms 2147483647; " +
+                                        "settings put global wear_activity_auto_resume_timeout_set_by_user 1; echo AUTO_RESUME_SET",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    WatchTweakItem(
+                        title = "Fix Missing File Picker (Material Files)",
+                        summary = "Disables wearable frameworkpackagestubs & grants Material Files appops (87/92/59/60)",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "pm disable com.google.android.wearable.frameworkpackagestubs 2>/dev/null || true; " +
+                                        "for op in 87 92 59 60; do appops set me.zhanghai.android.files \$op allow 2>/dev/null || true; done; echo FILE_PICKER_FIXED",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Prevent App Permission Auto-Revoke",
+                            style = type.body,
+                            color = colors.inkPrimary,
+                        )
+                        Text(
+                            text = "Denies appops 96, 97, 98 for the target package so Wear OS stops stripping permissions",
+                            style = type.caption,
+                            color = colors.inkSecondary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                ToolkitInputField(
+                                    value = permPkg,
+                                    onValueChange = { permPkg = it },
+                                    placeholder = "Package (e.g. com.example.app)",
+                                )
+                            }
+                            ToolkitCommandChip(
+                                text = "Apply",
+                                enabled = watchCommandReady && permPkg.trim().matches(Regex("[A-Za-z0-9._-]+")),
+                                onClick = {
+                                    val pkg = permPkg.trim()
+                                    onAction(
+                                        AppUiAction.RunWatchAdbCommand(
+                                            "appops set $pkg 96 deny; appops set $pkg 97 deny; appops set $pkg 98 deny; echo PERM_LOCKED:$pkg",
+                                            asRoot = true,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+
+                WatchTweakCategory.CHARGING_DISPLAY -> {
+                    WatchTweakItem(
+                        title = "Disable Watch System Sounds",
+                        summary = "Creates /data/media/0/Alarms/1.ogg & silences lock, unlock, dock, charging & low battery sounds",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "mkdir -p /data/media/0/Alarms && touch /data/media/0/Alarms/1.ogg && " +
+                                        "for k in wireless_charging_started_sound unlock_sound trusted_sound low_battery_sound lock_sound desk_undock_sound desk_dock_sound car_dock_sound car_undock_sound charging_started_sound; do " +
+                                        "settings put global \$k /data/media/0/Alarms/1.ogg; done; " +
+                                        "settings put global dock_sounds_enabled 0; " +
+                                        "settings put global dock_sounds_enabled_when_accessbility 1; " +
+                                        "settings put global low_battery_sound_timeout 0; " +
+                                        "settings put global power_sounds_enabled 0; " +
+                                        "settings put secure charging_sounds_enabled 0; echo SOUNDS_DISABLED",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    WatchTweakItem(
+                        title = "Disable Charging Vibration",
+                        summary = "Sets secure charging_vibration_enabled = 0",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "settings put secure charging_vibration_enabled 0; echo CHARGE_VIB_OFF",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    WatchTweakItem(
+                        title = "Disable Charging Animation",
+                        summary = "Sets system sys_charge_ui_showing = 0",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "settings put system sys_charge_ui_showing 0; echo CHARGE_UI_OFF",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    WatchTweakItem(
+                        title = "0.5x Animation Scale + 30s Screen Timeout",
+                        summary = "Speeds up watch UI transitions & sets 30s display timeout",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(AppUiAction.SetWatchTweaks(animScale = 0.5, screenTimeoutMs = 30_000L))
+                        },
+                    )
+                }
+
+                WatchTweakCategory.NETWORK_BT -> {
+                    WatchTweakItem(
+                        title = "Fix Wi-Fi & Captive Portal Disconnections",
+                        summary = "Sets MIUI 204 captive portal, disables Wi-Fi sleep/power-save & keeps BLE/Wi-Fi scan active",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "settings delete global captive_portal_https_url 2>/dev/null || true; " +
+                                        "settings delete global captive_portal_http_url 2>/dev/null || true; " +
+                                        "settings put global captive_portal_http_url http://connect.rom.miui.com/generate_204; " +
+                                        "settings put global captive_portal_https_url https://connect.rom.miui.com/generate_204; " +
+                                        "settings put global captive_portal_mode 0; " +
+                                        "settings put global wifi_always_requested 1; " +
+                                        "settings put global wifi_max_dhcp_retry_count 9; " +
+                                        "settings put global wifi_networks_available_notification_on 1; " +
+                                        "settings put global wifi_on 1; " +
+                                        "settings put global wifi_power_save 2147483647; " +
+                                        "settings put global wifi_scan_always_enabled 1; " +
+                                        "settings put global wifi_sleep_policy 2; " +
+                                        "settings put global wifi_wakeup_enabled 1; " +
+                                        "settings put global auto_wifi 1; " +
+                                        "settings put system clockwork_wifi_setting on; " +
+                                        "settings put system cw_enable_wifi_when_charging 1; " +
+                                        "settings put global ble_scan_always_enabled 1; " +
+                                        "setprop persist.bluetooth.showdeviceswithoutnames true; " +
+                                        "settings put secure location_mode 3; " +
+                                        "settings put global is_display_bluetooth_ledevice 1; " +
+                                        "settings put global non_persistent_mac_randomization_force_enabled 0; " +
+                                        "settings put global auto_time 1; settings put global auto_time_zone 1; echo NET_FIXED",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Wi-Fi Hi-Perf Mode & Country Code",
+                            style = type.body,
+                            color = colors.inkPrimary,
+                        )
+                        Text(
+                            text = "Enables cmd wifi force-hi-perf-mode and sets Wi-Fi regulatory country code",
+                            style = type.caption,
+                            color = colors.inkSecondary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                ToolkitInputField(
+                                    value = wifiCountry,
+                                    onValueChange = { wifiCountry = it.uppercase().take(2) },
+                                    placeholder = "Country code (e.g. AU, US, IN)",
+                                )
+                            }
+                            ToolkitCommandChip(
+                                text = "Apply",
+                                enabled = watchCommandReady && wifiCountry.trim().matches(Regex("[A-Z]{2}")),
+                                onClick = {
+                                    val cc = wifiCountry.trim()
+                                    onAction(
+                                        AppUiAction.RunWatchAdbCommand(
+                                            "cmd wifi force-hi-perf-mode enabled; cmd wifi force-country-code enabled $cc; echo WIFI_CC=$cc",
+                                            asRoot = true,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    WatchTweakItem(
+                        title = "Bluetooth Headphone AAC Tuning (No Root)",
+                        summary = "Sets persist.bluetooth.a2dp_offload.cap sbc-aac & AAC VBR frame control to reduce audio stutter",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "setprop persist.bluetooth.a2dp_offload.cap sbc-aac; " +
+                                        "setprop persist.vendor.bt.aac_frm_ctl.enabled true; " +
+                                        "setprop persist.vendor.qcom.bluetooth.a2dp_offload_cap sbc-aac; " +
+                                        "setprop persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled false; " +
+                                        "setprop bluetooth.a2dp.source.aptx_hd_priority.config -1; " +
+                                        "setprop bluetooth.a2dp.source.aptx_priority.config -1; " +
+                                        "setprop bluetooth.a2dp.source.ldac_priority.config -1; " +
+                                        "setprop persist.vendor.bt.aac_vbr_frm_ctl.enabled true; " +
+                                        "setprop qcom.hw.aac.encoder true 2>/dev/null || true; " +
+                                        "setprop vendor.audio.hw.aac.encoder false 2>/dev/null || true; " +
+                                        "setprop vendor.audio.offload.multiaac.enable true 2>/dev/null || true; echo BT_AAC_TUNED",
+                                    asRoot = false,
+                                ),
+                            )
+                        },
+                    )
+                }
+
+                WatchTweakCategory.ADB_SYSTEM -> {
+                    WatchTweakItem(
+                        title = "Prevent ADB Authorization Revocation",
+                        summary = "Sets adb_allowed_connection_time = 0 & disables ADB/ART install verification",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "settings put global development_settings_enabled 1; " +
+                                        "settings put global adb_enabled 1; " +
+                                        "settings put global adb_allowed_connection_time 0; " +
+                                        "settings put global verifier_verify_adb_installs 0; " +
+                                        "settings put global art_verifier_verify_debuggable 0; " +
+                                        "settings put global debug_app null; echo ADB_AUTH_LOCKED",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    WatchTweakItem(
+                        title = "Enable Network ADB (Port 5555)",
+                        summary = "Sets service.adb.tcp.port=5555 & persist.service.adb.enable=1",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "setprop service.adb.tcp.port 5555; setprop persist.service.adb.enable 1; echo ADB_5555_ON",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                    WatchTweakItem(
+                        title = "Misc System & Storage Tweaks",
+                        summary = "Disables stay-on-plugged/low-power trigger/storage threshold & fixes /data/local/tmp perms",
+                        enabled = watchCommandReady,
+                        onApply = {
+                            onAction(
+                                AppUiAction.RunWatchAdbCommand(
+                                    "rm -rf /data/system/xedge 2>/dev/null || true; " +
+                                        "settings put global stay_on_while_plugged_in 0; " +
+                                        "settings put secure charging_sounds_enabled 0; " +
+                                        "settings put global low_power_trigger_level 0; " +
+                                        "settings put system font_scale 1.0; " +
+                                        "settings put system shown_max_brightness_dialog 0; " +
+                                        "settings put global sms_short_code_confirmation false; " +
+                                        "settings put global sms_outgoing_check_max_count 2147483647; " +
+                                        "settings put global sms_outgoing_check_interval_ms 1; " +
+                                        "settings put global tether_supported true; " +
+                                        "settings put global sys_storage_threshold_percentage 0; " +
+                                        "settings put global sys_storage_threshold_max_bytes 0; " +
+                                        "chmod -Rf 771 /data/local/tmp && chown shell /data/local/tmp/ && chgrp shell /data/local/tmp && " +
+                                        "chcon -R u:object_r:shell_data_file:s0 /data/local/tmp 2>/dev/null || true; echo MISC_TWEAKS_APPLIED",
+                                    asRoot = true,
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+
+            TextButton(
+                text = "Close",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WatchTweakItem(
+    title: String,
+    summary: String,
+    enabled: Boolean,
+    onApply: () -> Unit,
+) {
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = title, style = type.body, color = colors.inkPrimary)
+            Text(text = summary, style = type.caption, color = colors.inkSecondary)
+        }
+        ToolkitCommandChip(
+            text = "Apply",
+            enabled = enabled,
+            onClick = onApply,
+        )
     }
 }
 

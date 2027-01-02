@@ -42,6 +42,9 @@ object WatchHookActionExecutor {
             "SET_HOME" -> handleSetHome(args)
             "DUMP_PACKAGES" -> handleDumpPackages()
             "INSTALL_MAGISK_MODULE_URL" -> handleInstallMagiskModuleUrl(args)
+            "LSP_STATUS" -> handleLspStatus()
+            "LSP_SET_MODULE" -> handleLspSetModule(args)
+            "LSP_SET_SCOPE" -> handleLspSetScope(args)
             else -> ActionResult(false, "Unknown command: $cmd", JSONObject().put("error", "Unknown command: $cmd").toString())
         }
     }
@@ -418,6 +421,102 @@ object WatchHookActionExecutor {
             tmpZip.delete()
             ActionResult(false, "Watch download failed (connect Wireless ADB or enable Watch Wi-Fi): ${t.message}", "")
         }
+    }
+
+    private fun handleLspStatus(): ActionResult {
+        val script = buildString {
+            append("LSP_DIR=\$(ls -d /data/adb/modules/*lsposed* /data/adb/modules/*vector* 2>/dev/null | head -n 1); ")
+            append("LSP_VER=''; if [ -n \"\$LSP_DIR\" ] && [ ! -f \"\$LSP_DIR/disable\" ]; then ")
+            append("LSP_VER=\$(grep -m1 '^version=' \"\$LSP_DIR/module.prop\" 2>/dev/null | cut -d= -f2-); ")
+            append("echo \"LSP_INSTALLED=1\"; echo \"LSP_VER=\${LSP_VER:-active}\"; else echo \"LSP_INSTALLED=0\"; fi; ")
+            append("DB=/data/adb/lspd/config/modules_config.db; ")
+            append("if [ -f \"\$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then ")
+            append("sqlite3 \"\$DB\" \"SELECT 'MOD|' || mid || '|' || module_pkg_name || '|' || enabled FROM modules ORDER BY mid;\" 2>/dev/null || true; ")
+            append("sqlite3 \"\$DB\" \"SELECT 'SCP|' || mid || '|' || app_pkg_name FROM scope WHERE user_id=0 ORDER BY mid,app_pkg_name;\" 2>/dev/null || true; ")
+            append("elif [ -x /data/adb/lspd/cli ]; then ")
+            append("/data/adb/lspd/cli modules ls 2>/dev/null | sed 's/^/CLI|/' || true; ")
+            append("fi")
+        }
+        val res = execSu(script)
+        val lines = res.output.lines()
+        val installed = lines.firstOrNull { it.startsWith("LSP_INSTALLED=") }?.substringAfter('=')?.trim() == "1"
+        val ver = lines.firstOrNull { it.startsWith("LSP_VER=") }?.substringAfter('=')?.trim().orEmpty()
+        val scopesByMid = mutableMapOf<Int, MutableList<String>>()
+        lines.filter { it.startsWith("SCP|") }.forEach { line ->
+            val parts = line.split('|')
+            if (parts.size >= 3) {
+                val mid = parts[1].trim().toIntOrNull() ?: return@forEach
+                val pkg = parts[2].trim()
+                if (pkg.isNotEmpty()) scopesByMid.getOrPut(mid) { mutableListOf() }.add(pkg)
+            }
+        }
+        val modsArr = JSONArray()
+        lines.filter { it.startsWith("MOD|") }.forEach { line ->
+            val parts = line.split('|')
+            if (parts.size >= 4) {
+                val mid = parts[1].trim().toIntOrNull() ?: return@forEach
+                val pkg = parts[2].trim()
+                val enabled = parts[3].trim() == "1"
+                if (pkg.isNotEmpty()) {
+                    modsArr.put(
+                        JSONObject()
+                            .put("mid", mid)
+                            .put("packageName", pkg)
+                            .put("enabled", enabled)
+                            .put("scopes", JSONArray(scopesByMid[mid].orEmpty())),
+                    )
+                }
+            }
+        }
+        val payload = JSONObject()
+            .put("lspInstalled", installed)
+            .put("lspVersion", ver)
+            .put("modules", modsArr)
+            .toString()
+        val summary = if (installed) {
+            "LSPosed $ver: ${modsArr.length()} modules (BT)"
+        } else {
+            "LSPosed / Vector not installed on watch"
+        }
+        return ActionResult(res.ok, summary, payload)
+    }
+
+    private fun handleLspSetModule(args: JSONObject): ActionResult {
+        val pkg = args.optString("packageName", "").trim()
+        if (!pkg.matches(Regex("[A-Za-z0-9._]+"))) return ActionResult(false, "Invalid module package", "")
+        val en = if (args.optBoolean("enabled", true)) 1 else 0
+        val res = execSu(
+            "DB=/data/adb/lspd/config/modules_config.db; " +
+                "if [ -f \"\$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then " +
+                "sqlite3 \"\$DB\" \"UPDATE modules SET enabled=$en WHERE module_pkg_name='$pkg';\"; " +
+                "elif [ -x /data/adb/lspd/cli ]; then " +
+                "/data/adb/lspd/cli modules set $pkg --enable=${en == 1} 2>&1; " +
+                "else echo 'NO_LSPD_DB_OR_CLI'; exit 1; fi",
+        )
+        if (!res.ok) return ActionResult(false, "Failed updating LSPosed module: ${res.output}", res.output)
+        return handleLspStatus()
+    }
+
+    private fun handleLspSetScope(args: JSONObject): ActionResult {
+        val modPkg = args.optString("modulePackage", "").trim()
+        val targetPkg = args.optString("targetPackage", "").trim()
+        val add = args.optBoolean("add", true)
+        if (!modPkg.matches(Regex("[A-Za-z0-9._]+")) || !targetPkg.matches(Regex("[A-Za-z0-9._]+"))) {
+            return ActionResult(false, "Invalid package name", "")
+        }
+        val sql = if (add) {
+            "INSERT OR IGNORE INTO scope(mid,app_pkg_name,user_id) SELECT mid,'$targetPkg',0 FROM modules WHERE module_pkg_name='$modPkg';"
+        } else {
+            "DELETE FROM scope WHERE app_pkg_name='$targetPkg' AND user_id=0 AND mid IN (SELECT mid FROM modules WHERE module_pkg_name='$modPkg');"
+        }
+        val res = execSu(
+            "DB=/data/adb/lspd/config/modules_config.db; " +
+                "if [ -f \"\$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then " +
+                "sqlite3 \"\$DB\" \"$sql\"; " +
+                "else echo 'NO_LSPD_SQLITE'; exit 1; fi",
+        )
+        if (!res.ok) return ActionResult(false, "Failed updating LSPosed scope: ${res.output}", res.output)
+        return handleLspStatus()
     }
 
     private data class SuOutput(val ok: Boolean, val output: String)

@@ -42,6 +42,14 @@ data class WatchMagiskSuPolicy(
     val policy: Int = 2,
 )
 
+/** Installed LSPosed module & scope entry on the watch (`/data/adb/lspd/config/modules_config.db`). */
+data class WatchLspModule(
+    val mid: Int,
+    val packageName: String,
+    val enabled: Boolean = true,
+    val scopes: List<String> = emptyList(),
+)
+
 /** Live payment & HCE wallet snapshot queried from the connected watch. */
 data class WatchPaymentSnapshot(
     val defaultComponent: String = "",
@@ -68,6 +76,9 @@ data class WatchAdbState(
     val denylistEnabled: Boolean = false,
     val magiskModules: List<WatchMagiskModule> = emptyList(),
     val magiskSuPolicies: List<WatchMagiskSuPolicy> = emptyList(),
+    val lspInstalled: Boolean = false,
+    val lspVersion: String = "",
+    val lspModules: List<WatchLspModule> = emptyList(),
     val busy: Boolean = false,
     val statusText: String = "Idle (Wireless ADB optional if WatchLink is active)",
     val lastOutput: String = "",
@@ -896,6 +907,120 @@ class WatchAdbRepository(
                 magiskSuPolicies = suPolicies,
             )
         }
+    }
+
+    /** Updates LSPosed UI state from a Bluetooth WatchHook Data Layer snapshot. */
+    fun applyRemoteLspSnapshot(
+        lspInstalled: Boolean,
+        lspVersion: String,
+        modules: List<WatchLspModule>,
+    ) {
+        _state.update { cur ->
+            cur.copy(
+                lspInstalled = lspInstalled,
+                lspVersion = lspVersion.ifBlank { cur.lspVersion },
+                lspModules = modules,
+            )
+        }
+    }
+
+    /** Queries watch LSPosed / Vector modules & scopes from `/data/adb/lspd/config/modules_config.db`. */
+    fun refreshWatchLspState(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Reading watch LSPosed modules & scopes…") }
+        val script = buildString {
+            append("LSP_DIR=\$(ls -d /data/adb/modules/*lsposed* /data/adb/modules/*vector* 2>/dev/null | head -n 1); ")
+            append("LSP_VER=''; if [ -n \"\$LSP_DIR\" ] && [ ! -f \"\$LSP_DIR/disable\" ]; then ")
+            append("LSP_VER=\$(grep -m1 '^version=' \"\$LSP_DIR/module.prop\" 2>/dev/null | cut -d= -f2-); ")
+            append("echo \"LSP_INSTALLED=1\"; echo \"LSP_VER=\${LSP_VER:-active}\"; else echo \"LSP_INSTALLED=0\"; fi; ")
+            append("DB=/data/adb/lspd/config/modules_config.db; ")
+            append("su -c 'if [ -f \"'\"\$DB\"'\" ] && command -v sqlite3 >/dev/null 2>&1; then ")
+            append("sqlite3 \"'\"\$DB\"'\" \"SELECT '\''MOD|'\'' || mid || '\''|'\'' || module_pkg_name || '\''|'\'' || enabled FROM modules ORDER BY mid;\"; ")
+            append("sqlite3 \"'\"\$DB\"'\" \"SELECT '\''SCP|'\'' || mid || '\''|'\'' || app_pkg_name FROM scope WHERE user_id=0 ORDER BY mid,app_pkg_name;\"; ")
+            append("fi' 2>/dev/null || true")
+        }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 20L)
+        val lines = res.text.lines()
+        val installed = lines.firstOrNull { it.startsWith("LSP_INSTALLED=") }?.substringAfter('=')?.trim() == "1"
+        val ver = lines.firstOrNull { it.startsWith("LSP_VER=") }?.substringAfter('=')?.trim().orEmpty()
+        val scopesByMid = mutableMapOf<Int, MutableList<String>>()
+        lines.filter { it.startsWith("SCP|") }.forEach { line ->
+            val parts = line.split('|')
+            if (parts.size >= 3) {
+                val mid = parts[1].trim().toIntOrNull() ?: return@forEach
+                val pkg = parts[2].trim()
+                if (pkg.isNotEmpty()) scopesByMid.getOrPut(mid) { mutableListOf() }.add(pkg)
+            }
+        }
+        val modules = lines.filter { it.startsWith("MOD|") }.mapNotNull { line ->
+            val parts = line.split('|')
+            if (parts.size < 4) return@mapNotNull null
+            val mid = parts[1].trim().toIntOrNull() ?: return@mapNotNull null
+            val pkg = parts[2].trim()
+            if (pkg.isEmpty()) return@mapNotNull null
+            WatchLspModule(
+                mid = mid,
+                packageName = pkg,
+                enabled = parts[3].trim() == "1",
+                scopes = scopesByMid[mid].orEmpty(),
+            )
+        }
+        val summary = if (installed) {
+            "LSPosed $ver: ${modules.size} modules"
+        } else {
+            "LSPosed / Vector not installed on watch"
+        }
+        _state.update {
+            it.copy(
+                busy = false,
+                lspInstalled = installed,
+                lspVersion = ver,
+                lspModules = modules,
+                statusText = summary,
+                lastOutput = res.text,
+            )
+        }
+        return res.ok to summary
+    }
+
+    /** Enables or disables an LSPosed module on the watch via `modules_config.db` or `cli`. */
+    fun setWatchLspModuleEnabled(packageName: String, enabled: Boolean): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        if (!packageName.matches(Regex("[A-Za-z0-9._]+"))) return false to "Invalid module package"
+        val en = if (enabled) 1 else 0
+        _state.update { it.copy(busy = true, statusText = "Updating LSPosed $packageName…") }
+        val cmd = "su -c 'DB=/data/adb/lspd/config/modules_config.db; " +
+            "if [ -f \"\$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then " +
+            "sqlite3 \"\$DB\" \"UPDATE modules SET enabled=$en WHERE module_pkg_name='\''$packageName'\'';\"; " +
+            "elif [ -x /data/adb/lspd/cli ]; then /data/adb/lspd/cli modules set $packageName --enable=$enabled; " +
+            "else exit 1; fi'"
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 15L)
+        if (!res.ok) {
+            _state.update { it.copy(busy = false, statusText = "Failed updating LSPosed module", lastOutput = res.text) }
+            return false to (res.text.ifBlank { "Failed updating LSPosed module" })
+        }
+        return refreshWatchLspState()
+    }
+
+    /** Adds or removes a target app package from an LSPosed module's scope on the watch. */
+    fun setWatchLspScope(modulePackage: String, targetPackage: String, add: Boolean): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        if (!modulePackage.matches(Regex("[A-Za-z0-9._]+")) || !targetPackage.matches(Regex("[A-Za-z0-9._]+"))) {
+            return false to "Invalid package name"
+        }
+        _state.update { it.copy(busy = true, statusText = "${if (add) "Adding" else "Removing"} $targetPackage scope…") }
+        val sql = if (add) {
+            "INSERT OR IGNORE INTO scope(mid,app_pkg_name,user_id) SELECT mid,'$targetPackage',0 FROM modules WHERE module_pkg_name='$modulePackage';"
+        } else {
+            "DELETE FROM scope WHERE app_pkg_name='$targetPackage' AND user_id=0 AND mid IN (SELECT mid FROM modules WHERE module_pkg_name='$modulePackage');"
+        }
+        val cmd = "su -c 'sqlite3 /data/adb/lspd/config/modules_config.db \"$sql\"'"
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(cmd)}", timeoutSec = 15L)
+        if (!res.ok) {
+            _state.update { it.copy(busy = false, statusText = "Failed updating LSPosed scope", lastOutput = res.text) }
+            return false to (res.text.ifBlank { "Failed updating LSPosed scope" })
+        }
+        return refreshWatchLspState()
     }
 
     /** Enable/disable or mark/unmark a Magisk module on the watch for removal on next reboot. */

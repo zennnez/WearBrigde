@@ -85,6 +85,12 @@ class WatchHookBridgeRepository(
         suPolicies: List<WatchMagiskSuPolicy>,
     ) -> Unit)? = null
 
+    var onLspSnapshot: ((
+        lspInstalled: Boolean,
+        lspVersion: String,
+        modules: List<WatchLspModule>,
+    ) -> Unit)? = null
+
     private fun loadInitialState(): WatchHookBridgeState {
         val p = prefs ?: return WatchHookBridgeState()
         return WatchHookBridgeState(
@@ -236,6 +242,46 @@ class WatchHookBridgeRepository(
             }
         }
 
+        if (cmd in LSP_COMMANDS && ok) {
+            val pObj = runCatching { JSONObject(payload) }.getOrNull()
+            if (pObj != null) {
+                val modArr = pObj.optJSONArray("modules")
+                val modules = buildList {
+                    if (modArr != null) {
+                        for (i in 0 until modArr.length()) {
+                            val m = modArr.optJSONObject(i) ?: continue
+                            val pkg = m.optString("packageName", "").trim()
+                            val mid = m.optInt("mid", -1)
+                            if (pkg.isNotEmpty() && mid >= 0) {
+                                val scpArr = m.optJSONArray("scopes")
+                                val scopes = buildList {
+                                    if (scpArr != null) {
+                                        for (j in 0 until scpArr.length()) {
+                                            val s = scpArr.optString(j).trim()
+                                            if (s.isNotEmpty()) add(s)
+                                        }
+                                    }
+                                }
+                                add(
+                                    WatchLspModule(
+                                        mid = mid,
+                                        packageName = pkg,
+                                        enabled = m.optBoolean("enabled", true),
+                                        scopes = scopes,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                onLspSnapshot?.invoke(
+                    pObj.optBoolean("lspInstalled", false),
+                    pObj.optString("lspVersion", ""),
+                    modules,
+                )
+            }
+        }
+
         _state.update {
             it.copy(
                 busy = false,
@@ -329,6 +375,11 @@ class WatchHookBridgeRepository(
             "MAGISK_MODULE_STATE",
             "MAGISK_SET_SETTING",
             "MAGISK_SU_POLICY",
+        )
+        private val LSP_COMMANDS = setOf(
+            "LSP_STATUS",
+            "LSP_SET_MODULE",
+            "LSP_SET_SCOPE",
         )
     }
 }

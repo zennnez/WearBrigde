@@ -116,12 +116,14 @@ fun RootScreen(
         if (adb.connected) {
             if (adb.watchRootActive && adb.magiskModules.isEmpty() && !adb.busy) {
                 onAction(AppUiAction.RefreshWatchMagiskState)
+                onAction(AppUiAction.RefreshWatchLspState)
             }
             if (!watchHook.busy) {
                 onAction(AppUiAction.RefreshWatchHookStatus)
             }
         } else if (watchHook.rootActive && adb.magiskModules.isEmpty() && isBtConnected && !watchHook.busy) {
             onAction(AppUiAction.RefreshWatchMagiskState)
+            onAction(AppUiAction.RefreshWatchLspState)
         }
     }
 
@@ -224,6 +226,7 @@ fun RootScreen(
                             onClick = {
                                 if (magiskReady) {
                                     onAction(AppUiAction.RefreshWatchMagiskState)
+                                    onAction(AppUiAction.RefreshWatchLspState)
                                 }
                                 onAction(AppUiAction.RefreshWatchHookStatus)
                             },
@@ -505,6 +508,158 @@ fun RootScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "watch_lsposed_manager") {
+                var selectedScopeMod by remember { mutableStateOf("") }
+                var scopeTargetInput by remember { mutableStateOf("") }
+                Column {
+                    SectionHeader(
+                        title = "Watch LSPosed Manager",
+                        subtitle = if (adb.lspInstalled) {
+                            "LSPosed ${adb.lspVersion.ifBlank { "Active" }} · ${adb.lspModules.size} modules (managed from phone)"
+                        } else {
+                            "Install Vector (LSPosed) below or tap Refresh LSPosed"
+                        },
+                    )
+                    Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
+                    SurfaceCard {
+                        Column(
+                            modifier = Modifier.padding(WearBridgeTokens.CardPadding),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ActionChip(
+                                    text = "Refresh LSPosed",
+                                    prominent = true,
+                                    enabled = magiskReady,
+                                    onClick = { onAction(AppUiAction.RefreshWatchLspState) },
+                                )
+                                ActionChip(
+                                    text = "Open on Watch",
+                                    enabled = watchCommandReady,
+                                    onClick = { onAction(AppUiAction.OpenWatchLsposedManager) },
+                                )
+                            }
+
+                            if (adb.lspModules.isEmpty()) {
+                                Text(
+                                    text = if (adb.lspInstalled) {
+                                        "No LSPosed modules found in modules_config.db (or tap Refresh LSPosed)"
+                                    } else {
+                                        "LSPosed not detected yet — install ReZygisk + Vector (LSPosed) below"
+                                    },
+                                    style = type.monoMeta,
+                                    color = colors.inkTertiary,
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    adb.lspModules.forEach { mod ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = mod.packageName,
+                                                        style = type.body,
+                                                        color = colors.inkPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = "${if (mod.enabled) "Enabled" else "Disabled"} · ${mod.scopes.size} scope(s)",
+                                                        style = type.monoMeta,
+                                                        color = colors.inkSecondary,
+                                                    )
+                                                }
+                                                ActionChip(
+                                                    text = if (mod.enabled) "Disable" else "Enable",
+                                                    enabled = magiskReady,
+                                                    onClick = {
+                                                        onAction(
+                                                            AppUiAction.SetWatchLspModuleEnabled(
+                                                                mod.packageName,
+                                                                !mod.enabled,
+                                                            ),
+                                                        )
+                                                    },
+                                                )
+                                                ActionChip(
+                                                    text = if (selectedScopeMod == mod.packageName) "Done" else "Scope",
+                                                    accentColor = if (selectedScopeMod == mod.packageName) colors.primary else colors.inkSecondary,
+                                                    enabled = magiskReady,
+                                                    onClick = {
+                                                        selectedScopeMod = if (selectedScopeMod == mod.packageName) "" else mod.packageName
+                                                    },
+                                                )
+                                            }
+                                            if (mod.scopes.isNotEmpty()) {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    mod.scopes.forEach { targetPkg ->
+                                                        ActionChip(
+                                                            text = "${targetPkg.substringAfterLast('.')} ×",
+                                                            accentColor = colors.inkSecondary,
+                                                            enabled = magiskReady,
+                                                            onClick = {
+                                                                onAction(
+                                                                    AppUiAction.SetWatchLspScope(
+                                                                        mod.packageName,
+                                                                        targetPkg,
+                                                                        add = false,
+                                                                    ),
+                                                                )
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (selectedScopeMod.isNotEmpty()) {
+                                CardDivider()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    RootMonoInputField(
+                                        value = scopeTargetInput,
+                                        onValueChange = { scopeTargetInput = it },
+                                        placeholder = "Add scope pkg for ${selectedScopeMod.substringAfterLast('.')}",
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    ActionChip(
+                                        text = "Add Scope",
+                                        prominent = true,
+                                        enabled = magiskReady && scopeTargetInput.trim().isNotEmpty(),
+                                        onClick = {
+                                            onAction(
+                                                AppUiAction.SetWatchLspScope(
+                                                    selectedScopeMod,
+                                                    scopeTargetInput.trim(),
+                                                    add = true,
+                                                ),
+                                            )
+                                            scopeTargetInput = ""
+                                        },
+                                    )
                                 }
                             }
                         }

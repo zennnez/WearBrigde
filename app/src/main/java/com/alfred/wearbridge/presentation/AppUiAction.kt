@@ -155,6 +155,9 @@ sealed interface AppUiAction {
     data class GrantWatchMagiskSuPackage(val packageName: String, val grant: Boolean = true) : AppUiAction
     data class InstallWatchCatalogModule(val moduleId: String) : AppUiAction
     data object OpenWatchLsposedManager : AppUiAction
+    data object RefreshWatchLspState : AppUiAction
+    data class SetWatchLspModuleEnabled(val packageName: String, val enabled: Boolean) : AppUiAction
+    data class SetWatchLspScope(val modulePackage: String, val targetPackage: String, val add: Boolean) : AppUiAction
     data object InspectWatchHomeLauncher : AppUiAction
     data class SetWatchHomeLauncher(val componentOrPackage: String) : AppUiAction
     data object DumpWatchPackages : AppUiAction

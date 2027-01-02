@@ -117,6 +117,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         watchHookBridgeRepository.onMagiskSnapshot = { ver, zygisk, denylist, modules, policies ->
             watchAdbRepository.applyRemoteMagiskSnapshot(ver, zygisk, denylist, modules, policies)
         }
+        watchHookBridgeRepository.onLspSnapshot = { installed, ver, modules ->
+            watchAdbRepository.applyRemoteLspSnapshot(installed, ver, modules)
+        }
     }
     private val updateDownloader = container.updateDownloader
     private val updateInstaller = container.updateInstaller
@@ -849,6 +852,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     watchHookBridgeRepository.sendCommandOverDataLayer(
                         "RUN_SHELL",
                         buildJsonArgs("command" to launchCmd),
+                    )
+                }
+            }
+            AppUiAction.RefreshWatchLspState -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.refreshWatchLspState()
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("LSP_STATUS")
+                }
+            }
+            is AppUiAction.SetWatchLspModuleEnabled -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.setWatchLspModuleEnabled(action.packageName, action.enabled)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "LSP_SET_MODULE",
+                        buildJsonArgs("packageName" to action.packageName, "enabled" to action.enabled),
+                    )
+                }
+            }
+            is AppUiAction.SetWatchLspScope -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.setWatchLspScope(action.modulePackage, action.targetPackage, action.add)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "LSP_SET_SCOPE",
+                        buildJsonArgs(
+                            "modulePackage" to action.modulePackage,
+                            "targetPackage" to action.targetPackage,
+                            "add" to action.add,
+                        ),
                     )
                 }
             }

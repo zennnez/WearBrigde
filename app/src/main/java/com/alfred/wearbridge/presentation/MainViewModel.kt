@@ -747,13 +747,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     watchHookBridgeRepository.state.value.moduleInstalled || watchTelemetryStore.state.value.connectionType.isConnected -> {
                         runWatchAdbTask {
+                            val appCtx = getApplication<Application>()
+                            val totalBytes = runCatching {
+                                appCtx.contentResolver.openAssetFileDescriptor(action.uri, "r")?.use { it.length } ?: -1L
+                            }.getOrDefault(-1L)
                             val tid = System.currentTimeMillis().toString()
                             watchHookBridgeRepository.streamFileOverChannel(
                                 channelPath = "${WatchHookBridgeRepository.PATH_CH_APK}$tid",
                                 openInputStream = {
-                                    getApplication<Application>().contentResolver.openInputStream(action.uri)
+                                    appCtx.contentResolver.openInputStream(action.uri)
                                         ?: throw IllegalStateException("Cannot open APK")
                                 },
+                                totalBytes = totalBytes,
+                                onProgress = { frac, lbl -> watchAdbRepository.setInstallProgress(frac, lbl) },
                             )
                         }
                     }
@@ -817,13 +823,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (watchAdbRepository.state.value.connected) {
                     watchAdbRepository.installWatchMagiskModule(action.uri)
                 } else {
+                    val appCtx = getApplication<Application>()
+                    val totalBytes = runCatching {
+                        appCtx.contentResolver.openAssetFileDescriptor(action.uri, "r")?.use { it.length } ?: -1L
+                    }.getOrDefault(-1L)
                     val tid = System.currentTimeMillis().toString()
                     watchHookBridgeRepository.streamFileOverChannel(
                         channelPath = "${WatchHookBridgeRepository.PATH_CH_MODULE}$tid",
                         openInputStream = {
-                            getApplication<Application>().contentResolver.openInputStream(action.uri)
+                            appCtx.contentResolver.openInputStream(action.uri)
                                 ?: throw IllegalStateException("Cannot open module zip")
                         },
+                        totalBytes = totalBytes,
+                        onProgress = { frac, lbl -> watchAdbRepository.setInstallProgress(frac, lbl) },
                     )
                 }
             }
@@ -984,10 +996,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (watchAdbRepository.state.value.connected) {
                     watchAdbRepository.stageModuleWebUi(action.moduleId)
                 } else {
-                    watchHookBridgeRepository.sendCommandOverDataLayer(
-                        "STAGE_WEBUI",
-                        buildJsonArgs("moduleId" to action.moduleId),
-                    )
+                    val mod = action.moduleId
+                    if (mod.contains("vector", ignoreCase = true) || mod.contains("lsposed", ignoreCase = true)) {
+                        watchAdbRepository.stageBuiltInVectorWebUi(mod)
+                    } else if (watchAdbRepository.hasCachedWebUi(mod)) {
+                        val cacheDir = File(getApplication<Application>().cacheDir, "magisk_webui/$mod").absolutePath
+                        watchAdbRepository.openStagedWebUi(mod, cacheDir)
+                        true to "Opened cached WebUI for $mod (BT shell active)"
+                    } else {
+                        watchHookBridgeRepository.sendCommandOverDataLayer(
+                            "STAGE_WEBUI",
+                            buildJsonArgs("moduleId" to mod),
+                        )
+                        // Also fire RUN_SHELL gz+base64 fallback in case watch has older WatchHook APK.
+                        val fallbackCmd = "if [ -d '/data/adb/modules/$mod/webroot' ]; then " +
+                            "echo \"BT_WEBUI_GZ|$mod|\$(tar -C '/data/adb/modules/$mod/webroot' -cf - . 2>/dev/null | gzip -c | base64 -w 0)\"; fi"
+                        watchHookBridgeRepository.sendCommandOverDataLayer(
+                            "RUN_SHELL",
+                            buildJsonArgs("command" to fallbackCmd),
+                        )
+                    }
                 }
             }
             AppUiAction.DismissWatchMagiskWebUi -> watchAdbRepository.dismissModuleWebUi()
@@ -1004,6 +1032,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     watchAdbRepository.syncWatchAppIconsOverAdb()
                 } else {
                     watchHookBridgeRepository.sendCommandOverDataLayer("EXPORT_APP_ICONS", buildJsonArgs("stream" to true))
+                }
+            }
+            AppUiAction.GrantNotificationListenerAccess -> {
+                val appCtx = getApplication<Application>()
+                val comp = com.alfred.wearbridge.service.WearBridgeNotificationListenerService.componentName(appCtx)
+                if (_environment.value.report[CheckItem.ROOT] == true) {
+                    viewModelScope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            com.alfred.wearbridge.data.shell.RootShell.exec("cmd notification allow_listener '$comp' 2>&1")
+                        }
+                        if (com.alfred.wearbridge.service.WearBridgeNotificationListenerService.isPermissionGranted(appCtx)) {
+                            emitMessage("Granted Notification Access to WearBridge")
+                        } else {
+                            emitMessage(res.text.ifBlank { "Open Notification Access and enable WearBridge" }, isError = true)
+                            emitIntent("Cannot open Notification Access settings") { ctx ->
+                                ctx.startActivity(
+                                    android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                                true
+                            }
+                        }
+                    }
+                } else {
+                    emitIntent("Cannot open Notification Access settings") { ctx ->
+                        ctx.startActivity(
+                            android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        true
+                    }
                 }
             }
 
@@ -1024,10 +1083,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         "unlockWatchShm" -> cur.copy(unlockWatchShm = action.enabled)
                         "spoofManufacturerSamsung" -> cur.copy(spoofManufacturerSamsung = action.enabled)
                         "adbWifiEnabled" -> cur.copy(adbWifiEnabled = action.enabled)
+                        "mirrorPhoneNotifications" -> cur.copy(mirrorPhoneNotifications = action.enabled)
                         else -> cur
                     }
                 }
-                if (action.key == "adbWifiEnabled") {
+                if (action.key == "mirrorPhoneNotifications") {
+                    emitMessage(
+                        if (action.enabled) {
+                            "Phone notification mirroring to WatchHook enabled"
+                        } else {
+                            "Phone notification mirroring to WatchHook paused"
+                        },
+                    )
+                } else if (action.key == "adbWifiEnabled") {
                     runWatchAdbTask {
                         if (watchAdbRepository.state.value.connected) {
                             watchAdbRepository.runCustomShellCommand(
@@ -1319,10 +1387,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (watchHookBridgeRepository.state.value.moduleInstalled || watchTelemetryStore.state.value.connectionType.isConnected) {
                 val (ok, msg) = withContext(Dispatchers.IO) {
+                    val f = File(staged.stagedFilePath)
                     val tid = System.currentTimeMillis().toString()
                     watchHookBridgeRepository.streamFileOverChannel(
                         channelPath = "${WatchHookBridgeRepository.PATH_CH_APK}$tid",
-                        openInputStream = { File(staged.stagedFilePath).inputStream() },
+                        openInputStream = { f.inputStream() },
+                        totalBytes = f.length(),
+                        onProgress = { frac, lbl -> watchAdbRepository.setInstallProgress(frac, lbl) },
                     )
                 }
                 emitMessage(msg, isError = !ok)
@@ -2749,7 +2820,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (autoInstallWatchPluginsAttempted || !adbState.connected) return
         autoInstallWatchPluginsAttempted = true
         withContext(Dispatchers.IO) {
-            if (adbState.watchRootActive && !watchAdbRepository.isWatchPackageInstalled(PackageNames.MODULE)) {
+            if (adbState.watchRootActive &&
+                (!watchAdbRepository.isWatchPackageInstalled(PackageNames.MODULE) || watchAdbRepository.isWatchHookUpdateNeeded())
+            ) {
                 watchAdbRepository.pushAndEnableWatchHookModule(watchHookBridgeRepository.state.value.toConfigJson())
             }
         }
@@ -2948,10 +3021,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 maybeAutoInstallWatchPlugins(statusState)
                 return@launch
             }
-            watchHookBridgeRepository.sendCommandOverDataLayer(
-                "GET_STATUS",
-                buildJsonArgs("ensureAdbWifi" to hookCfg.adbWifiEnabled),
-            )
+            if (hookCfg.adbWifiEnabled) {
+                watchHookBridgeRepository.sendCommandOverDataLayer(
+                    "ENABLE_ADB_WIFI",
+                    buildJsonArgs("enabled" to true, "persist" to true),
+                )
+                // Also send RUN_SHELL wake fallback for older WatchHook builds lacking ENABLE_ADB_WIFI.
+                val wakeCmd = "cmd wifi set-wifi-enabled enabled 2>/dev/null || svc wifi enable 2>/dev/null || true; " +
+                    "settings put global development_settings_enabled 1 2>/dev/null || true; " +
+                    "settings put global adb_enabled 1 2>/dev/null || true; " +
+                    "settings put global adb_allowed_connection_time 0 2>/dev/null || true; " +
+                    "settings put global adb_wifi_enabled 1; sleep 0.6; " +
+                    "echo WLAN_IP=\$(ip -o -4 addr show wlan0 2>/dev/null | awk '{print \$4}' | cut -d/ -f1 | head -n 1); " +
+                    "echo ADB_PORTS=\$( (ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | awk '/adbd/{print \$4}' | tr '\n' ' ')"
+                watchHookBridgeRepository.sendCommandOverDataLayer(
+                    "RUN_SHELL",
+                    buildJsonArgs("command" to wakeCmd),
+                )
+            } else {
+                watchHookBridgeRepository.sendCommandOverDataLayer(
+                    "GET_STATUS",
+                    buildJsonArgs("ensureAdbWifi" to false),
+                )
+            }
         }
     }
 

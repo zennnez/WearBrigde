@@ -2,6 +2,7 @@ package com.alfred.wearbridge.data.watchlink
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Base64
 import com.alfred.wearbridge.BuildConfig
 import com.alfred.wearbridge.core.health.PureJson
 import com.google.android.gms.tasks.Tasks
@@ -15,12 +16,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -32,6 +35,7 @@ data class WatchHookBridgeState(
     val spoofManufacturerSamsung: Boolean = true,
     val adbWifiEnabled: Boolean = true,
     val adbWifiEndpoint: String = "",
+    val mirrorPhoneNotifications: Boolean = true,
     val cscSpoofCode: String = "",
     val remapPayButtonPkg: String = "",
     val defaultPaymentComponent: String = "",
@@ -117,6 +121,7 @@ class WatchHookBridgeRepository(
             unlockWatchShm = p.getBoolean(KEY_UNLOCK_SHM, true),
             spoofManufacturerSamsung = p.getBoolean(KEY_SPOOF_SAMSUNG, true),
             adbWifiEnabled = p.getBoolean(KEY_ADB_WIFI, true),
+            mirrorPhoneNotifications = p.getBoolean(KEY_MIRROR_NOTIFS, true),
             cscSpoofCode = p.getString(KEY_CSC_CODE, "").orEmpty(),
             remapPayButtonPkg = p.getString(KEY_REMAP_PAY_PKG, "").orEmpty(),
             defaultPaymentComponent = p.getString(KEY_DEFAULT_PAY_COMP, "").orEmpty(),
@@ -132,6 +137,7 @@ class WatchHookBridgeRepository(
             ?.putBoolean(KEY_UNLOCK_SHM, next.unlockWatchShm)
             ?.putBoolean(KEY_SPOOF_SAMSUNG, next.spoofManufacturerSamsung)
             ?.putBoolean(KEY_ADB_WIFI, next.adbWifiEnabled)
+            ?.putBoolean(KEY_MIRROR_NOTIFS, next.mirrorPhoneNotifications)
             ?.putString(KEY_CSC_CODE, next.cscSpoofCode)
             ?.putString(KEY_REMAP_PAY_PKG, next.remapPayButtonPkg)
             ?.putString(KEY_DEFAULT_PAY_COMP, next.defaultPaymentComponent)
@@ -223,6 +229,39 @@ class WatchHookBridgeRepository(
 
         if (cmd == "TOOLKIT_CMD") {
             onToolkitCommandResult?.invoke("", ok, summary, payload)
+        }
+
+        if (cmd == "RUN_SHELL" && ok && payload.isNotBlank()) {
+            val lines = payload.lines()
+            val wlanIp = lines.firstOrNull { it.startsWith("WLAN_IP=") }?.substringAfter('=')?.trim().orEmpty()
+            val portsRaw = lines.firstOrNull { it.startsWith("ADB_PORTS=") }?.substringAfter('=')?.trim().orEmpty()
+            val adbPort = portsRaw.split(Regex("\\s+"))
+                .mapNotNull { it.substringAfterLast(':', "").toIntOrNull() }
+                .firstOrNull { it in 1024..65535 }
+            if (wlanIp.isNotBlank() && adbPort != null) {
+                val ep = "$wlanIp:$adbPort"
+                _state.update { it.copy(adbWifiEndpoint = ep) }
+                onAdbWifiDiscovered?.invoke(ep, true)
+            }
+            val webLine = lines.firstOrNull { it.startsWith("BT_WEBUI_GZ|") }
+            val ctx = appContext
+            if (webLine != null && ctx != null) {
+                val parts = webLine.split('|', limit = 3)
+                val modId = parts.getOrNull(1)?.trim().orEmpty()
+                val b64 = parts.getOrNull(2)?.trim().orEmpty()
+                if (modId.matches(Regex("[A-Za-z0-9._-]+")) && b64.isNotEmpty()) {
+                    runCatching {
+                        val gzBytes = Base64.decode(b64, Base64.DEFAULT)
+                        val destDir = File(ctx.cacheDir, "magisk_webui/$modId")
+                        GZIPInputStream(ByteArrayInputStream(gzBytes)).use { gzis ->
+                            extractTarToDir(gzis, destDir)
+                        }
+                        if (File(destDir, "index.html").isFile || File(destDir, "index.htm").isFile) {
+                            onWebUiStagedOverBt?.invoke(modId, destDir.absolutePath)
+                        }
+                    }
+                }
+            }
         }
 
         if (cmd == "STAGE_WEBUI" && ok) {
@@ -467,29 +506,55 @@ class WatchHookBridgeRepository(
     fun streamFileOverChannel(
         channelPath: String,
         openInputStream: () -> InputStream,
-        onStatus: (String) -> Unit = {},
+        totalBytes: Long = -1L,
+        onProgress: (Float?, String) -> Unit = { _, _ -> },
     ): Pair<Boolean, String> {
         val ctx = appContext ?: return false to "Application context unavailable"
         _state.update { it.copy(busy = true, statusText = "Opening Bluetooth channel to WatchHook…") }
+        onProgress(0.08f, "Opening Bluetooth channel to WatchHook…")
         return try {
             val nodes = Tasks.await(Wearable.getNodeClient(ctx).connectedNodes, 6L, TimeUnit.SECONDS)
             val node = nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull()
                 ?: run {
                     _state.update { it.copy(busy = false, statusText = "No connected Wear OS node found") }
+                    onProgress(null, "")
                     return false to "No connected Wear OS node found"
                 }
             val channelClient = Wearable.getChannelClient(ctx)
             val channel = Tasks.await(channelClient.openChannel(node.id, channelPath), 10L, TimeUnit.SECONDS)
             val outStream = Tasks.await(channelClient.getOutputStream(channel), 10L, TimeUnit.SECONDS)
-            onStatus("Streaming file over Bluetooth Data Layer…")
-            openInputStream().use { input -> outStream.use { output -> input.copyTo(output) } }
+            onProgress(0.15f, "Streaming over Bluetooth to ${node.displayName}…")
+            openInputStream().use { input ->
+                outStream.use { output ->
+                    val buf = ByteArray(8192)
+                    var sent = 0L
+                    var lastEmit = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        sent += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit > 120L) {
+                            lastEmit = now
+                            val frac = if (totalBytes > 0L) (sent.toFloat() / totalBytes).coerceIn(0f, 1f) else 0.45f
+                            val pct = if (totalBytes > 0L) " (${(frac * 100).toInt()}%)" else " (${sent / 1024} KB)"
+                            onProgress(0.15f + frac * 0.65f, "Streaming to ${node.displayName}$pct…")
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            onProgress(0.88f, "Installing on watch via WatchHook su…")
             runCatching { Tasks.await(channelClient.close(channel), 3L, TimeUnit.SECONDS) }
             val msg = "Streamed file to ${node.displayName} over WatchHook BT; installing on watch…"
             _state.update { it.copy(busy = false, statusText = msg) }
+            onProgress(null, "")
             true to msg
         } catch (t: Throwable) {
             val msg = "WatchHook BT stream failed: ${t.message ?: t.javaClass.simpleName}"
             _state.update { it.copy(busy = false, statusText = msg) }
+            onProgress(null, "")
             false to msg
         }
     }
@@ -599,11 +664,13 @@ class WatchHookBridgeRepository(
         private const val KEY_UNLOCK_SHM = "unlock_watch_shm"
         private const val KEY_SPOOF_SAMSUNG = "spoof_manufacturer_samsung"
         private const val KEY_ADB_WIFI = "adb_wifi_enabled"
+        private const val KEY_MIRROR_NOTIFS = "mirror_phone_notifications"
         private const val KEY_CSC_CODE = "csc_spoof_code"
         private const val KEY_REMAP_PAY_PKG = "remap_pay_button_pkg"
         private const val KEY_DEFAULT_PAY_COMP = "default_payment_component"
         const val PATH_CMD = "/wearbridge/watchhook/cmd"
         const val PATH_ACK = "/wearbridge/watchhook/ack"
+        const val PATH_NOTIF_ACTION = "/wearbridge/watchhook/notif_action"
         const val PATH_CH_PREFIX = "/wearbridge/watchhook/ch/"
         const val PATH_CH_WEBUI = "${PATH_CH_PREFIX}webui|"
         const val PATH_CH_ICONS = "${PATH_CH_PREFIX}icons"

@@ -42,6 +42,7 @@ data class WatchHookConfig(
         const val PREFS_NAME = "wearbridge_watchhook"
         const val PATH_CMD = "/wearbridge/watchhook/cmd"
         const val PATH_ACK = "/wearbridge/watchhook/ack"
+        const val PATH_NOTIF_ACTION = "/wearbridge/watchhook/notif_action"
         const val PATH_CH_PREFIX = "/wearbridge/watchhook/ch/"
         const val PATH_CH_WEBUI = "${PATH_CH_PREFIX}webui|"
         const val PATH_CH_ICONS = "${PATH_CH_PREFIX}icons"

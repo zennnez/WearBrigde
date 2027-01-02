@@ -6,6 +6,7 @@ import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.util.Base64
 import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.core.watchlink.WatchDebloatCatalog
 import com.alfred.wearbridge.data.shell.RootShell
@@ -14,7 +15,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
@@ -975,6 +979,18 @@ class WatchAdbRepository(
         return ok to summary
     }
 
+    /** Updates install progress banner for BT or ADB installs. */
+    fun setInstallProgress(progress: Float?, label: String) {
+        _state.update {
+            it.copy(
+                busy = progress != null,
+                installProgress = progress,
+                installProgressLabel = label,
+                statusText = if (label.isNotBlank()) label else it.statusText,
+            )
+        }
+    }
+
     /** Push a user-selected Magisk module `.zip` to the watch and install it via `magisk --install-module`. */
     fun installWatchMagiskModule(uri: Uri): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
@@ -982,27 +998,45 @@ class WatchAdbRepository(
         _state.update {
             it.copy(
                 busy = true,
-                installProgress = 0.15f,
+                installProgress = 0.08f,
                 installProgressLabel = "Staging Magisk module .zip…",
                 statusText = "Staging Magisk module .zip for $serial…",
             )
         }
         val tempZip = File(ctx.cacheDir, "watch_magisk_module.zip")
         return try {
-            val copied = ctx.contentResolver.openInputStream(uri)?.use { input ->
-                tempZip.outputStream().use { output -> input.copyTo(output) }
+            val uriSize = runCatching {
+                ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            }.getOrDefault(-1L)
+            var copied = 0L
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                tempZip.outputStream().use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    var lastEmit = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        copied += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit > 100L) {
+                            lastEmit = now
+                            val frac = if (uriSize > 0L) (copied.toFloat() / uriSize).coerceIn(0f, 1f) else 0.5f
+                            val pct = if (uriSize > 0L) " (${(frac * 100).toInt()}%)" else " (${copied / 1024} KB)"
+                            _state.update {
+                                it.copy(
+                                    installProgress = 0.08f + frac * 0.37f,
+                                    installProgressLabel = "Reading module .zip$pct…",
+                                )
+                            }
+                        }
+                    }
+                }
             } ?: 0L
             if (copied <= 0L || !tempZip.isFile) {
                 val msg = "Selected Magisk module .zip could not be read"
                 _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg) }
                 return false to msg
-            }
-            _state.update {
-                it.copy(
-                    installProgress = 0.55f,
-                    installProgressLabel = "Pushing & installing module on $serial…",
-                    statusText = "Installing Magisk module on $serial…",
-                )
             }
             installWatchMagiskModuleFile(adbBin, serial, tempZip)
         } catch (e: Exception) {
@@ -1107,11 +1141,33 @@ class WatchAdbRepository(
 
     private fun installWatchMagiskModuleFile(adbBin: String, serial: String, zipFile: File): Pair<Boolean, String> {
         val remoteZip = "/data/local/tmp/watch_magisk_module.zip"
-        val cmds = buildString {
-            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote(zipFile.absolutePath)} $remoteZip && ")
-            append("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"magisk --install-module $remoteZip\"; RC=\$?; rm -f $remoteZip; exit \$RC'")
+        _state.update {
+            it.copy(
+                installProgress = 0.6f,
+                installProgressLabel = "Pushing ${zipFile.name} (${zipFile.length() / 1024} KB) to $serial…",
+                statusText = "Pushing Magisk module to $serial…",
+            )
         }
-        val res = shell.exec(cmds, timeoutSec = 90L)
+        val pushRes = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} push ${shellQuote(zipFile.absolutePath)} $remoteZip",
+            timeoutSec = 60L,
+        )
+        if (!pushRes.ok) {
+            val msg = "Push module failed: ${pushRes.text}"
+            _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = msg, lastOutput = pushRes.text) }
+            return false to msg
+        }
+        _state.update {
+            it.copy(
+                installProgress = 0.85f,
+                installProgressLabel = "Installing via magisk --install-module…",
+                statusText = "Running magisk --install-module on $serial…",
+            )
+        }
+        val res = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'su -c \"magisk --install-module $remoteZip\"; RC=\$?; rm -f $remoteZip; exit \$RC'",
+            timeoutSec = 90L,
+        )
         val summary = if (res.ok) "Installed Magisk module on $serial (reboot watch to activate)" else "Magisk module install failed"
         _state.update { it.copy(busy = false, installProgress = null, installProgressLabel = "", statusText = summary, lastOutput = res.text) }
         return res.ok to (res.text.ifBlank { summary })
@@ -1300,14 +1356,29 @@ class WatchAdbRepository(
         }.getOrDefault(emptyMap())
     }
 
+    fun hasCachedWebUi(moduleId: String): Boolean {
+        val ctx = appContext ?: return false
+        val dir = File(ctx.cacheDir, "magisk_webui/$moduleId")
+        return File(dir, "index.html").isFile || File(dir, "index.htm").isFile
+    }
+
     /** Extracts `/data/adb/modules/[moduleId]/webroot` (or built-in Vector WebUI) so phone WebView renders cleanly. */
     fun stageModuleWebUi(moduleId: String): Pair<Boolean, String> {
         if (!moduleId.matches(Regex("[A-Za-z0-9._-]+"))) return false to "Invalid module id"
-        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         val ctx = appContext ?: return false to "Application context unavailable"
         val outDir = File(ctx.cacheDir, "magisk_webui/$moduleId")
         val isVectorOrLsp = moduleId.contains("vector", ignoreCase = true) ||
             moduleId.contains("lsposed", ignoreCase = true)
+        val endpoint = ensureReadyEndpoint()
+        if (endpoint == null) {
+            if (isVectorOrLsp) return stageBuiltInVectorWebUi(moduleId)
+            if (File(outDir, "index.html").isFile) {
+                _state.update { it.copy(busy = false, webUiModuleId = moduleId, webUiLocalDir = outDir.absolutePath) }
+                return true to outDir.absolutePath
+            }
+            return false to "Watch ADB not connected"
+        }
+        val (adbBin, serial) = endpoint
         _state.update { it.copy(busy = true, statusText = "Loading WebUI for $moduleId…") }
         val checkDir = shell.exec(
             "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell " +
@@ -1317,23 +1388,93 @@ class WatchAdbRepository(
         if (!checkDir.text.contains("HAS_WEB=1") && isVectorOrLsp) {
             return stageBuiltInVectorWebUi(moduleId)
         }
-        val extractCmd = "OWNER=\$(stat -c '%u:%g' ${shellQuote(ctx.cacheDir.absolutePath)} 2>/dev/null || echo ''); " +
-            "rm -rf ${shellQuote(outDir.absolutePath)} && mkdir -p ${shellQuote(outDir.absolutePath)} && " +
-            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} exec-out " +
+        val tmpTar = File(ctx.cacheDir, "stage_webui_$moduleId.tar")
+        val dumpCmd = "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} exec-out " +
             shellQuote("su -c 'tar -C /data/adb/modules/$moduleId/webroot -cf - . 2>/dev/null' 2>/dev/null") +
-            " | tar -xf - -C ${shellQuote(outDir.absolutePath)} && " +
-            "if [ ! -f ${shellQuote("${outDir.absolutePath}/index.html")} ] && [ -f ${shellQuote("${outDir.absolutePath}/index.htm")} ]; then " +
-            "cp ${shellQuote("${outDir.absolutePath}/index.htm")} ${shellQuote("${outDir.absolutePath}/index.html")}; fi && " +
-            "if [ -n \"\$OWNER\" ]; then chown -R \"\$OWNER\" ${shellQuote(outDir.absolutePath)} 2>/dev/null || true; fi && " +
-            "chmod -R a+rX ${shellQuote(outDir.absolutePath)} && test -f ${shellQuote("${outDir.absolutePath}/index.html")}"
-        val res = shell.exec(extractCmd, timeoutSec = 20L)
+            " > ${shellQuote(tmpTar.absolutePath)} && chmod 0644 ${shellQuote(tmpTar.absolutePath)} && test -s ${shellQuote(tmpTar.absolutePath)}"
+        val res = shell.exec(dumpCmd, timeoutSec = 25L)
+        if (res.ok && tmpTar.isFile && tmpTar.length() > 0L) {
+            runCatching {
+                FileInputStream(tmpTar).use { fis -> extractTarStreamToDir(fis, outDir) }
+                val idx = File(outDir, "index.html")
+                val htm = File(outDir, "index.htm")
+                if (!idx.isFile && htm.isFile) htm.copyTo(idx, overwrite = true)
+            }
+        }
+        tmpTar.delete()
+        val ok = File(outDir, "index.html").isFile
         _state.update { it.copy(busy = false) }
-        return if (res.ok) {
+        return if (ok) {
             _state.update { it.copy(webUiModuleId = moduleId, webUiLocalDir = outDir.absolutePath) }
             true to outDir.absolutePath
         } else {
             false to "Failed loading WebUI for $moduleId: ${res.text}"
         }
+    }
+
+    private fun extractTarStreamToDir(rawStream: InputStream, destDir: File) {
+        destDir.deleteRecursively()
+        destDir.mkdirs()
+        val destCanonical = destDir.canonicalFile
+        BufferedInputStream(rawStream).use { input ->
+            val hdr = ByteArray(512)
+            while (readFullyBytes(input, hdr)) {
+                if (hdr.all { it == 0.toByte() }) break
+                val name = extractTarString(hdr, 0, 100).trimStart('.', '/').trim()
+                val sizeStr = extractTarString(hdr, 124, 12).trim()
+                val size = sizeStr.toLongOrNull(8) ?: 0L
+                val typeFlag = hdr[156].toInt().toChar()
+                if (name.isNotEmpty() && typeFlag != '5' && typeFlag != 'x' && typeFlag != 'g') {
+                    val outFile = File(destCanonical, name).canonicalFile
+                    if (outFile.path.startsWith(destCanonical.path)) {
+                        outFile.parentFile?.mkdirs()
+                        outFile.outputStream().use { fos ->
+                            val buf = ByteArray(8192)
+                            var left = size
+                            while (left > 0L) {
+                                val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                                if (n <= 0) break
+                                fos.write(buf, 0, n)
+                                left -= n
+                            }
+                        }
+                    } else {
+                        skipExactTarBytes(input, size)
+                    }
+                } else if (size > 0L) {
+                    skipExactTarBytes(input, size)
+                }
+                val rem = (size % 512L).toInt()
+                if (rem > 0) skipExactTarBytes(input, (512 - rem).toLong())
+            }
+        }
+    }
+
+    private fun readFullyBytes(input: InputStream, buf: ByteArray): Boolean {
+        var off = 0
+        while (off < buf.size) {
+            val n = input.read(buf, off, buf.size - off)
+            if (n <= 0) return false
+            off += n
+        }
+        return true
+    }
+
+    private fun skipExactTarBytes(input: InputStream, total: Long) {
+        var left = total
+        val buf = ByteArray(2048)
+        while (left > 0L) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (n <= 0) break
+            left -= n
+        }
+    }
+
+    private fun extractTarString(buf: ByteArray, offset: Int, len: Int): String {
+        var end = offset
+        val limit = minOf(buf.size, offset + len)
+        while (end < limit && buf[end] != 0.toByte()) end++
+        return String(buf, offset, end - offset, Charsets.UTF_8)
     }
 
     fun stageBuiltInVectorWebUi(moduleId: String): Pair<Boolean, String> {
@@ -1366,8 +1507,9 @@ class WatchAdbRepository(
 
     fun execWatchShellForWebUi(command: String): Pair<Boolean, String> {
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val b64 = Base64.encodeToString(command.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val res = shell.exec(
-            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote("su -c ${shellQuote(command)}")}",
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote("echo $b64 | base64 -d | su")}",
             timeoutSec = 25L,
         )
         return res.ok to res.text
@@ -1819,6 +1961,7 @@ class WatchAdbRepository(
                 append("printf \"%s\" $safeJson > /data/system/wearbridge_watchhook.json && chmod 0644 /data/system/wearbridge_watchhook.json; ")
                 append("cp -f /data/system/wearbridge_watchhook.json /data/local/tmp/wearbridge_watchhook.json && chmod 0644 /data/local/tmp/wearbridge_watchhook.json; ")
                 append("dumpsys deviceidle whitelist +$WATCHHOOK_PKG 2>/dev/null || true; ")
+                append("pm grant $WATCHHOOK_PKG android.permission.POST_NOTIFICATIONS 2>/dev/null || true; ")
                 append("dumpsys deviceidle whitelist +com.samsung.android.watch.cameracontroller 2>/dev/null || true; ")
                 append("pm grant com.samsung.android.watch.cameracontroller android.permission.BLUETOOTH_CONNECT 2>/dev/null || true; ")
                 append("pm grant com.samsung.android.watch.cameracontroller android.permission.BLUETOOTH_SCAN 2>/dev/null || true; ")
@@ -1845,6 +1988,7 @@ class WatchAdbRepository(
                 lspdPresent -> "WatchHook installed & su granted — enable it in watch LSPosed Manager & reboot"
                 else -> "WatchHook installed & su granted — install Zygisk-LSPosed in Magisk Manager for hooks"
             }
+            prefs?.edit()?.putLong(KEY_WATCHHOOK_BYTES, bytes)?.apply()
             _state.update {
                 it.copy(
                     busy = false,
@@ -1862,6 +2006,17 @@ class WatchAdbRepository(
         } finally {
             tempApk.delete()
         }
+    }
+
+    /** True when the bundled `wearbridge-watchhook.apk` asset differs in size from what we last pushed to the watch. */
+    fun isWatchHookUpdateNeeded(): Boolean {
+        val ctx = appContext ?: return false
+        val currentSize = runCatching {
+            ctx.assets.open("watchhook/wearbridge-watchhook.apk").use { it.readBytes().size.toLong() }
+        }.getOrDefault(-1L)
+        if (currentSize <= 0L) return false
+        val lastPushed = prefs?.getLong(KEY_WATCHHOOK_BYTES, -1L) ?: -1L
+        return currentSize != lastPushed
     }
 
     /** Writes [configJson] directly to `/data/system/wearbridge_watchhook.json` on rooted watch over ADB. */
@@ -2351,6 +2506,7 @@ class WatchAdbRepository(
         private const val KEY_ENDPOINT = "last_endpoint"
         private const val KEY_PAIR_ENDPOINT = "last_pair_endpoint"
         private const val KEY_PAIR_CODE = "last_pair_code"
+        private const val KEY_WATCHHOOK_BYTES = "last_watchhook_bytes"
         private const val WATCH_ROOT_DIR = "/sdcard/WearBridge/watch_root"
         private const val WATCHHOOK_PKG = "cn.com.nameidi.wearbridge"
         private val SAFE_ENDPOINT_REGEX = Regex("^[a-zA-Z0-9._-]+:[0-9]{1,5}$")

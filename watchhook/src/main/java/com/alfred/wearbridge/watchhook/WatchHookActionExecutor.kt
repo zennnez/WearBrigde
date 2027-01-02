@@ -43,6 +43,14 @@ object WatchHookActionExecutor {
             "PING", "GET_STATUS" -> handleGetStatus(context, args)
             "SYNC_CONFIG" -> handleSyncConfig(context, args)
             "ENABLE_ADB_WIFI" -> handleEnableAdbWifi(context, args)
+            "NOTIF_POST" -> {
+                WatchHookNotifManager.handleNotifPost(context, args, sourceNodeId)
+                ActionResult(true, "Mirrored notification", "")
+            }
+            "NOTIF_DISMISS" -> {
+                WatchHookNotifManager.handleNotifDismiss(context, args)
+                ActionResult(true, "Dismissed notification", "")
+            }
             "SET_PAYMENT_APP" -> handleSetPaymentApp(context, args)
             "PREP_CAMERA" -> handlePrepCamera()
             "TOGGLE_FOTA" -> handleToggleFota(args)
@@ -72,7 +80,8 @@ object WatchHookActionExecutor {
         val cfg = WatchHookConfig.loadLocal(context)
         val ensureAdb = args.optBoolean("ensureAdbWifi", cfg.adbWifiEnabled)
         val adbSetup = if (ensureAdb) {
-            "settings put global development_settings_enabled 1 2>/dev/null || true; " +
+            "cmd wifi set-wifi-enabled enabled 2>/dev/null || svc wifi enable 2>/dev/null || true; " +
+                "settings put global development_settings_enabled 1 2>/dev/null || true; " +
                 "settings put global adb_enabled 1 2>/dev/null || true; " +
                 "settings put global adb_allowed_connection_time 0 2>/dev/null || true; " +
                 "settings put global adb_wifi_enabled 1 2>/dev/null || true; "
@@ -135,10 +144,11 @@ object WatchHookActionExecutor {
             handleSyncConfig(context, JSONObject().put("adbWifiEnabled", enabled))
         }
         execSu(
-            "settings put global development_settings_enabled 1 2>/dev/null || true; " +
+            "cmd wifi set-wifi-enabled enabled 2>/dev/null || svc wifi enable 2>/dev/null || true; " +
+                "settings put global development_settings_enabled 1 2>/dev/null || true; " +
                 "settings put global adb_enabled 1 2>/dev/null || true; " +
                 "settings put global adb_allowed_connection_time 0 2>/dev/null || true; " +
-                "settings put global adb_wifi_enabled $v; sleep 0.4",
+                "settings put global adb_wifi_enabled $v; sleep 0.5",
         )
         return handleGetStatus(context, JSONObject().put("ensureAdbWifi", false))
     }

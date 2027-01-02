@@ -12,11 +12,16 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -25,18 +30,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.alfred.wearbridge.ui.components.ActionChip
 import com.alfred.wearbridge.ui.theme.WearBridgeTheme
+import com.alfred.wearbridge.ui.theme.WearBridgeTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.window.WindowDialog
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -72,13 +80,39 @@ internal fun MagiskWebUiDialog(
         }
     }
 
-    WindowDialog(
-        show = true,
-        title = "$moduleId WebUI",
-        summary = "Running module WebUI with watch root bridge",
+    Dialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 28.dp)
+                .clip(WearBridgeTokens.CardShape)
+                .background(colors.card)
+                .border(WearBridgeTokens.HairlineBorder, colors.controlBorder, WearBridgeTokens.CardShape)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "$moduleId WebUI", style = type.body, color = colors.inkPrimary)
+                    Text(
+                        text = "Serving $webRootDir",
+                        style = type.monoMeta,
+                        color = colors.inkTertiary,
+                        maxLines = 1,
+                    )
+                }
+                ActionChip(
+                    text = "Close",
+                    accentColor = colors.inkSecondary,
+                    onClick = onDismiss,
+                )
+            }
             if (webError.isNotBlank()) {
                 Text(
                     text = webError,
@@ -87,23 +121,26 @@ internal fun MagiskWebUiDialog(
                     maxLines = 3,
                 )
             }
-            AndroidView(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(440.dp),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        webViewRef = this
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        settings.allowFileAccess = true
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        @Suppress("DEPRECATION")
-                        settings.allowFileAccessFromFileURLs = true
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    .height(500.dp)
+                    .clip(WearBridgeTokens.WellShape),
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            webViewRef = this
+                            setBackgroundColor(android.graphics.Color.parseColor("#101318"))
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            @Suppress("DEPRECATION")
+                            settings.allowFileAccessFromFileURLs = true
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
@@ -293,6 +330,7 @@ internal fun MagiskWebUiDialog(
                     }
                 },
             )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -300,7 +338,10 @@ internal fun MagiskWebUiDialog(
                 ActionChip(
                     text = "Reload",
                     accentColor = colors.primary,
-                    onClick = { webViewRef?.reload() },
+                    onClick = {
+                        webError = ""
+                        webViewRef?.reload()
+                    },
                 )
                 ActionChip(
                     text = "Close WebUI",

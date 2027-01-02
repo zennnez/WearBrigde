@@ -162,6 +162,7 @@ sealed interface AppUiAction {
     data object DismissWatchMagiskWebUi : AppUiAction
     data object RefreshWatchInstalledPackages : AppUiAction
     data object SyncWatchAppIcons : AppUiAction
+    data object GrantNotificationListenerAccess : AppUiAction
     data object InspectWatchHomeLauncher : AppUiAction
     data class SetWatchHomeLauncher(val componentOrPackage: String) : AppUiAction
     data object DumpWatchPackages : AppUiAction

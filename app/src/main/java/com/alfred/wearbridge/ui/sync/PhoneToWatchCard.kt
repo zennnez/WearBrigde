@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.alfred.wearbridge.core.config.SyncConfig
 import com.alfred.wearbridge.data.compat.HookCompatUiState
 import com.alfred.wearbridge.presentation.AppUiAction
+import com.alfred.wearbridge.service.WearBridgeNotificationListenerService
 import com.alfred.wearbridge.ui.compat.CompatAwareSwitchPreference
 import com.alfred.wearbridge.ui.components.BridgeActionRow
+import com.alfred.wearbridge.ui.components.BridgeSwitchRow
 import com.alfred.wearbridge.ui.components.CardDivider
 import com.alfred.wearbridge.ui.components.ChoiceChipsRow
 import com.alfred.wearbridge.ui.components.ChoiceOption
@@ -37,8 +40,11 @@ fun PhoneToWatchCard(
     modifier: Modifier = Modifier,
     hookCompat: HookCompatUiState = HookCompatUiState(),
     onInspectCompatPackage: ((String) -> Unit)? = null,
+    mirrorPhoneNotifications: Boolean = true,
 ) {
     val colors = WearBridgeTheme.colors
+    val context = LocalContext.current
+    val notifAccessGranted = WearBridgeNotificationListenerService.isPermissionGranted(context)
 
     Column(modifier = modifier) {
         SectionHeader(title = "Phone to Watch")
@@ -81,6 +87,32 @@ fun PhoneToWatchCard(
                     onClick = { onAction(AppUiAction.RestartPlugin) },
                 )
             }
+            CardDivider()
+            BridgeSwitchRow(
+                title = "Phone Notifications → WatchHook (View & Reply)",
+                summary = if (notifAccessGranted) {
+                    "Mirrors phone notifications to WatchHook with inline voice/keyboard & quick replies"
+                } else {
+                    "Grant Notification Access below so phone notifications can mirror to WatchHook"
+                },
+                checked = mirrorPhoneNotifications,
+                onCheckedChange = { enabled ->
+                    onAction(AppUiAction.ToggleWatchHookSetting("mirrorPhoneNotifications", enabled))
+                },
+            )
+            CardDivider()
+            BridgeActionRow(
+                title = if (notifAccessGranted) "Notification Access Granted" else "Grant Notification Listener Access",
+                summary = if (notifAccessGranted) {
+                    "WearBridge can read notifications & send watch replies"
+                } else if (rootGranted) {
+                    "1-tap Root grant (or Notification Access settings)"
+                } else {
+                    "Open Notification Access settings for WearBridge"
+                },
+                summaryMaxLines = 2,
+                onClick = { onAction(AppUiAction.GrantNotificationListenerAccess) },
+            )
         }
     }
 }

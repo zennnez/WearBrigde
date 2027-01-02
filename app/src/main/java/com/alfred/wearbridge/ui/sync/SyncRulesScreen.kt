@@ -113,6 +113,7 @@ fun SyncRulesScreen(
                     canRunRoot = state.canRunRoot,
                     rootGranted = state.isRootGranted,
                     hookCompat = state.hookCompat,
+                    mirrorPhoneNotifications = state.watchHook.mirrorPhoneNotifications,
                     onAction = onAction,
                     onInspectCompatPackage = onInspectCompatPackage,
                 )

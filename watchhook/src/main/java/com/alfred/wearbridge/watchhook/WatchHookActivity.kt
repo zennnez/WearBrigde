@@ -10,17 +10,18 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 
-/** Minimal Wear OS activity displaying LSPosed, root, payment, and config status. */
+/** Wear OS companion activity displaying LSPosed/Root status and mirrored Phone Notifications (view & quick-reply). */
 class WatchHookActivity : Activity() {
 
     private lateinit var statusView: TextView
+    private lateinit var notifContainer: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val root = ScrollView(this).apply {
             setBackgroundColor(Color.BLACK)
-            setPadding(28, 36, 28, 36)
+            setPadding(24, 32, 24, 36)
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -36,10 +37,10 @@ class WatchHookActivity : Activity() {
             text = "Checking watch status..."
             textSize = 12f
             setTextColor(Color.LTGRAY)
-            setPadding(0, 14, 0, 14)
+            setPadding(0, 10, 0, 10)
         }
         val syncBtn = Button(this).apply {
-            text = "Sync Root & Refresh"
+            text = "Sync Root & ADB Wi-Fi"
             setOnClickListener { refreshStatus() }
         }
         val camBtn = Button(this).apply {
@@ -51,13 +52,30 @@ class WatchHookActivity : Activity() {
                 }.start()
             }
         }
+        val notifHeader = TextView(this).apply {
+            text = "Phone Notifications"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(0, 14, 0, 6)
+        }
+        notifContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         col.addView(title)
         col.addView(statusView)
         col.addView(syncBtn)
         col.addView(camBtn)
+        col.addView(notifHeader)
+        col.addView(notifContainer)
         root.addView(col)
         setContentView(root)
         refreshStatus()
+        renderNotifications()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        renderNotifications()
     }
 
     private fun refreshStatus() {
@@ -69,13 +87,86 @@ class WatchHookActivity : Activity() {
                 buildString {
                     appendLine("LSPosed: ${if (obj.optBoolean("moduleActive")) "ACTIVE" else "Inactive"}")
                     appendLine("Root: ${if (obj.optBoolean("rootActive")) "GRANTED" else "Denied"} (${obj.optString("magiskVersion")})")
-                    appendLine("NFC: ${if (obj.optBoolean("nfcOn")) "ON" else "OFF"}")
-                    appendLine("Pay: ${obj.optString("defaultPaymentComponent").substringBefore('/')}")
-                    appendLine("FOTA Blocked: ${obj.optBoolean("fotaBlocked")}")
+                    appendLine("ADB Wi-Fi: ${obj.optString("adbWifiEndpoint").ifBlank { if (obj.optBoolean("adbWifiEnabled")) "ON" else "OFF" }}")
+                    appendLine("NFC: ${if (obj.optBoolean("nfcOn")) "ON" else "OFF"} · FOTA Blocked: ${obj.optBoolean("fotaBlocked")}")
                 }
             }.getOrElse { res.summary }
-            runOnUiThread { statusView.text = pretty }
+            runOnUiThread {
+                statusView.text = pretty
+                renderNotifications()
+            }
         }.start()
+    }
+
+    private fun renderNotifications() {
+        notifContainer.removeAllViews()
+        val items = WatchHookNotifManager.recentNotifications()
+        if (items.isEmpty()) {
+            notifContainer.addView(
+                TextView(this).apply {
+                    text = "No mirrored phone notifications yet"
+                    textSize = 11f
+                    setTextColor(Color.GRAY)
+                },
+            )
+            return
+        }
+        for (item in items) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.parseColor("#1A1F28"))
+                setPadding(12, 10, 12, 10)
+            }
+            card.addView(
+                TextView(this).apply {
+                    text = "${item.appName}: ${item.title}"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                },
+            )
+            if (item.text.isNotBlank()) {
+                card.addView(
+                    TextView(this).apply {
+                        text = item.text
+                        textSize = 11f
+                        setTextColor(Color.LTGRAY)
+                    },
+                )
+            }
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val replyAction = item.actions.firstOrNull { it.isReply }
+            if (replyAction != null) {
+                val quickText = replyAction.choices.firstOrNull() ?: "Ok"
+                btnRow.addView(
+                    Button(this).apply {
+                        text = "Reply: $quickText"
+                        textSize = 10f
+                        setOnClickListener {
+                            WatchHookNotifManager.sendNotifActionToPhone(
+                                applicationContext,
+                                "reply",
+                                item.id,
+                                replyAction.index,
+                                quickText,
+                            )
+                            renderNotifications()
+                        }
+                    },
+                )
+            }
+            btnRow.addView(
+                Button(this).apply {
+                    text = "Dismiss"
+                    textSize = 10f
+                    setOnClickListener {
+                        WatchHookNotifManager.sendNotifActionToPhone(applicationContext, "dismiss", item.id)
+                        renderNotifications()
+                    }
+                },
+            )
+            card.addView(btnRow)
+            notifContainer.addView(card)
+        }
     }
 
     companion object {

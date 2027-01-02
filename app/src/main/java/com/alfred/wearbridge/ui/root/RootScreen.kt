@@ -254,6 +254,60 @@ fun RootScreen(
             }
         }
 
+        if (adb.busy || adb.installProgress != null || watchHook.busy) {
+            item(key = "watch_root_progress_banner") {
+                SurfaceCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            InfiniteProgressIndicator(modifier = Modifier.size(16.dp))
+                            Text(
+                                text = adb.installProgressLabel
+                                    .ifBlank { if (watchHook.busy) watchHook.statusText else adb.statusText },
+                                style = type.caption,
+                                color = colors.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            adb.installProgress?.let { frac ->
+                                Text(
+                                    text = "${(frac * 100).toInt().coerceIn(0, 100)}%",
+                                    style = type.monoMeta,
+                                    color = colors.primary,
+                                )
+                            }
+                        }
+                        adb.installProgress?.let { frac ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(WearBridgeTokens.PillShape)
+                                    .background(colors.gaugeTrack),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(frac.coerceIn(0f, 1f))
+                                        .fillMaxHeight()
+                                        .clip(WearBridgeTokens.PillShape)
+                                        .background(colors.primary),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (!isWatchRooted) {
             item(key = "watch_rooting_actions") {
                 Column {
@@ -330,57 +384,6 @@ fun RootScreen(
                             modifier = Modifier.padding(WearBridgeTokens.CardPadding),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            if (adb.busy || adb.installProgress != null) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(WearBridgeTokens.WellShape)
-                                        .background(colors.well)
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        InfiniteProgressIndicator(modifier = Modifier.size(16.dp))
-                                        Text(
-                                            text = adb.installProgressLabel.ifBlank { adb.statusText },
-                                            style = type.caption,
-                                            color = colors.inkPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        adb.installProgress?.let { frac ->
-                                            Text(
-                                                text = "${(frac * 100).toInt().coerceIn(0, 100)}%",
-                                                style = type.monoMeta,
-                                                color = colors.primary,
-                                            )
-                                        }
-                                    }
-                                    adb.installProgress?.let { frac ->
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(5.dp)
-                                                .clip(WearBridgeTokens.PillShape)
-                                                .background(colors.gaugeTrack),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth(frac.coerceIn(0f, 1f))
-                                                    .fillMaxHeight()
-                                                    .clip(WearBridgeTokens.PillShape)
-                                                    .background(colors.primary),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -20,6 +20,7 @@ data class WatchHookConfig(
     val spoofLockedBootloader: Boolean = true,
     val unlockWatchShm: Boolean = true,
     val spoofManufacturerSamsung: Boolean = true,
+    val adbWifiEnabled: Boolean = true,
     val cscSpoofCode: String = "",
     val remapPayButtonPkg: String = "",
     val defaultPaymentComponent: String = "",
@@ -29,6 +30,7 @@ data class WatchHookConfig(
         put("spoofLockedBootloader", spoofLockedBootloader)
         put("unlockWatchShm", unlockWatchShm)
         put("spoofManufacturerSamsung", spoofManufacturerSamsung)
+        put("adbWifiEnabled", adbWifiEnabled)
         put("cscSpoofCode", cscSpoofCode.trim().uppercase())
         put("remapPayButtonPkg", remapPayButtonPkg.trim())
         put("defaultPaymentComponent", defaultPaymentComponent.trim())
@@ -40,6 +42,11 @@ data class WatchHookConfig(
         const val PREFS_NAME = "wearbridge_watchhook"
         const val PATH_CMD = "/wearbridge/watchhook/cmd"
         const val PATH_ACK = "/wearbridge/watchhook/ack"
+        const val PATH_CH_PREFIX = "/wearbridge/watchhook/ch/"
+        const val PATH_CH_WEBUI = "${PATH_CH_PREFIX}webui|"
+        const val PATH_CH_ICONS = "${PATH_CH_PREFIX}icons"
+        const val PATH_CH_APK = "${PATH_CH_PREFIX}apk|"
+        const val PATH_CH_MODULE = "${PATH_CH_PREFIX}module|"
         const val ACTION_COMMAND = "cn.com.nameidi.wearbridge.watchhook.ACTION_COMMAND"
         private const val MAX_CLOCK_SKEW_MS = 300_000L
 
@@ -52,6 +59,7 @@ data class WatchHookConfig(
                     spoofLockedBootloader = obj.optBoolean("spoofLockedBootloader", true),
                     unlockWatchShm = obj.optBoolean("unlockWatchShm", true),
                     spoofManufacturerSamsung = obj.optBoolean("spoofManufacturerSamsung", true),
+                    adbWifiEnabled = obj.optBoolean("adbWifiEnabled", true),
                     cscSpoofCode = obj.optString("cscSpoofCode", "").trim().uppercase(),
                     remapPayButtonPkg = obj.optString("remapPayButtonPkg", "").trim(),
                     defaultPaymentComponent = obj.optString("defaultPaymentComponent", "").trim(),

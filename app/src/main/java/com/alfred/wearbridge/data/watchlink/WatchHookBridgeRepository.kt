@@ -5,14 +5,21 @@ import android.content.SharedPreferences
 import com.alfred.wearbridge.BuildConfig
 import com.alfred.wearbridge.core.health.PureJson
 import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -23,6 +30,8 @@ data class WatchHookBridgeState(
     val spoofLockedBootloader: Boolean = true,
     val unlockWatchShm: Boolean = true,
     val spoofManufacturerSamsung: Boolean = true,
+    val adbWifiEnabled: Boolean = true,
+    val adbWifiEndpoint: String = "",
     val cscSpoofCode: String = "",
     val remapPayButtonPkg: String = "",
     val defaultPaymentComponent: String = "",
@@ -47,6 +56,8 @@ data class WatchHookBridgeState(
         append(unlockWatchShm)
         PureJson.appendKey(this, "spoofManufacturerSamsung")
         append(spoofManufacturerSamsung)
+        PureJson.appendKey(this, "adbWifiEnabled")
+        append(adbWifiEnabled)
         PureJson.appendKey(this, "cscSpoofCode")
         PureJson.appendString(this, cscSpoofCode.trim().uppercase())
         PureJson.appendKey(this, "remapPayButtonPkg")
@@ -92,6 +103,12 @@ class WatchHookBridgeRepository(
         modules: List<WatchLspModule>,
     ) -> Unit)? = null
 
+    var onAdbWifiDiscovered: ((endpoint: String, enabled: Boolean) -> Unit)? = null
+    var onWebUiStagedOverBt: ((moduleId: String, localDir: String) -> Unit)? = null
+    var onIconsImported: ((labels: Map<String, String>, iconsDir: String) -> Unit)? = null
+    var onToolkitCommandResult: ((commandWire: String, ok: Boolean, summary: String, output: String) -> Unit)? = null
+    private val pendingShellWaiters = ConcurrentHashMap<String, CompletableDeferred<Pair<Boolean, String>>>()
+
     private fun loadInitialState(): WatchHookBridgeState {
         val p = prefs ?: return WatchHookBridgeState()
         return WatchHookBridgeState(
@@ -99,6 +116,7 @@ class WatchHookBridgeRepository(
             spoofLockedBootloader = p.getBoolean(KEY_SPOOF_BOOTLOADER, true),
             unlockWatchShm = p.getBoolean(KEY_UNLOCK_SHM, true),
             spoofManufacturerSamsung = p.getBoolean(KEY_SPOOF_SAMSUNG, true),
+            adbWifiEnabled = p.getBoolean(KEY_ADB_WIFI, true),
             cscSpoofCode = p.getString(KEY_CSC_CODE, "").orEmpty(),
             remapPayButtonPkg = p.getString(KEY_REMAP_PAY_PKG, "").orEmpty(),
             defaultPaymentComponent = p.getString(KEY_DEFAULT_PAY_COMP, "").orEmpty(),
@@ -113,6 +131,7 @@ class WatchHookBridgeRepository(
             ?.putBoolean(KEY_SPOOF_BOOTLOADER, next.spoofLockedBootloader)
             ?.putBoolean(KEY_UNLOCK_SHM, next.unlockWatchShm)
             ?.putBoolean(KEY_SPOOF_SAMSUNG, next.spoofManufacturerSamsung)
+            ?.putBoolean(KEY_ADB_WIFI, next.adbWifiEnabled)
             ?.putString(KEY_CSC_CODE, next.cscSpoofCode)
             ?.putString(KEY_REMAP_PAY_PKG, next.remapPayButtonPkg)
             ?.putString(KEY_DEFAULT_PAY_COMP, next.defaultPaymentComponent)
@@ -153,12 +172,17 @@ class WatchHookBridgeRepository(
         if (path != PATH_ACK) return
         val raw = data?.toString(StandardCharsets.UTF_8).orEmpty()
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        val id = obj.optString("id", "")
         val cmd = obj.optString("cmd", "")
         val ok = obj.optBoolean("ok", false)
         val summary = obj.optString("summary", "")
         val payload = obj.optString("payload", "")
 
-        if (cmd == "GET_STATUS" || cmd == "PING") {
+        if (id.isNotEmpty()) {
+            pendingShellWaiters.remove(id)?.complete(ok to payload)
+        }
+
+        if (cmd == "GET_STATUS" || cmd == "PING" || cmd == "ENABLE_ADB_WIFI") {
             val pObj = runCatching { JSONObject(payload) }.getOrNull()
             if (pObj != null) {
                 val hceArr = pObj.optJSONArray("hceServices")
@@ -171,12 +195,16 @@ class WatchHookBridgeRepository(
                     }
                 }
                 val cfgObj = pObj.optJSONObject("config")
+                val adbWifiOn = pObj.optBoolean("adbWifiEnabled", _state.value.adbWifiEnabled)
+                val adbEndpoint = pObj.optString("adbWifiEndpoint", "").trim()
                 _state.update { cur ->
                     cur.copy(
                         busy = false,
                         moduleInstalled = true,
                         moduleActive = pObj.optBoolean("moduleActive", cur.moduleActive),
                         rootActive = pObj.optBoolean("rootActive", cur.rootActive),
+                        adbWifiEnabled = cfgObj?.optBoolean("adbWifiEnabled", adbWifiOn) ?: adbWifiOn,
+                        adbWifiEndpoint = adbEndpoint.ifBlank { cur.adbWifiEndpoint },
                         defaultPaymentComponent = pObj.optString("defaultPaymentComponent", cur.defaultPaymentComponent),
                         walletRoleHolders = pObj.optString("walletRoleHolders", cur.walletRoleHolders),
                         nfcOn = pObj.optBoolean("nfcOn", cur.nfcOn),
@@ -188,7 +216,22 @@ class WatchHookBridgeRepository(
                         lastAckPayload = payload,
                     )
                 }
+                onAdbWifiDiscovered?.invoke(adbEndpoint, adbWifiOn)
                 return
+            }
+        }
+
+        if (cmd == "TOOLKIT_CMD") {
+            onToolkitCommandResult?.invoke("", ok, summary, payload)
+        }
+
+        if (cmd == "STAGE_WEBUI" && ok) {
+            val pObj = runCatching { JSONObject(payload) }.getOrNull()
+            if (pObj?.optBoolean("builtIn", false) == true) {
+                val modId = pObj.optString("moduleId", "").trim()
+                if (modId.isNotEmpty()) {
+                    onWebUiStagedOverBt?.invoke(modId, "__BUILTIN__")
+                }
             }
         }
 
@@ -316,14 +359,40 @@ class WatchHookBridgeRepository(
         }
     }
 
+    /** Sends a signed `RUN_SHELL` command over BT Data Layer and awaits its output (used by WebUI). */
+    suspend fun execShellAndWait(command: String): Pair<Boolean, String> {
+        val waiter = CompletableDeferred<Pair<Boolean, String>>()
+        val (sent, msg, reqId) = sendCommandWithId("RUN_SHELL", JSONObject().put("command", command).toString(), waiter)
+        if (!sent || reqId.isEmpty()) {
+            if (reqId.isNotEmpty()) pendingShellWaiters.remove(reqId)
+            return false to msg
+        }
+        return try {
+            withTimeoutOrNull(20_000L) { waiter.await() } ?: (false to "WatchHook BT shell timed out")
+        } finally {
+            pendingShellWaiters.remove(reqId)
+        }
+    }
+
     /** Sends a signed command to `cn.com.nameidi.wearbridge.watchhook` over Wear OS Data Layer. */
     fun sendCommandOverDataLayer(cmd: String, argsJson: String = ""): Pair<Boolean, String> {
-        val ctx = appContext ?: return false to "Application context unavailable"
+        val (ok, msg, _) = sendCommandWithId(cmd, argsJson, null)
+        return ok to msg
+    }
+
+    private fun sendCommandWithId(
+        cmd: String,
+        argsJson: String,
+        waiter: CompletableDeferred<Pair<Boolean, String>>?,
+    ): Triple<Boolean, String, String> {
+        val ctx = appContext ?: return Triple(false, "Application context unavailable", "")
         val keyHex = BuildConfig.WATCHLINK_AUTH_KEY
-        if (keyHex.isBlank()) return false to "Signing key not configured"
-        val keyBytes = hexToBytes(keyHex) ?: return false to "Invalid signing key"
+        if (keyHex.isBlank()) return Triple(false, "Signing key not configured", "")
+        val keyBytes = hexToBytes(keyHex) ?: return Triple(false, "Invalid signing key", "")
 
         _state.update { it.copy(busy = true, statusText = "Sending $cmd to WatchHook via Bluetooth…") }
+        val id = UUID.randomUUID().toString()
+        if (waiter != null) pendingShellWaiters[id] = waiter
         return try {
             val nodes = Tasks.await(
                 Wearable.getNodeClient(ctx).connectedNodes,
@@ -332,10 +401,10 @@ class WatchHookBridgeRepository(
             )
             val targetNode = nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull()
                 ?: run {
+                    pendingShellWaiters.remove(id)
                     _state.update { it.copy(busy = false, statusText = "No connected Wear OS node found") }
-                    return false to "No connected Wear OS node found"
+                    return Triple(false, "No connected Wear OS node found", "")
                 }
-            val id = UUID.randomUUID().toString()
             val ts = System.currentTimeMillis()
             val sig = sign(keyBytes, id, cmd, ts, argsJson)
             val envelope = JSONObject().apply {
@@ -356,12 +425,152 @@ class WatchHookBridgeRepository(
             )
             val msg = "Sent $cmd to ${targetNode.displayName} over Data Layer"
             _state.update { it.copy(busy = false, statusText = msg) }
+            Triple(true, msg, id)
+        } catch (t: Throwable) {
+            pendingShellWaiters.remove(id)
+            val msg = "WatchHook Data Layer send failed: ${t.message ?: t.javaClass.simpleName}"
+            _state.update { it.copy(busy = false, statusText = msg) }
+            Triple(false, msg, "")
+        }
+    }
+
+    /** Handles incoming `ChannelClient` streams from WatchHook (`webui|<moduleId>` and `icons`). */
+    fun onChannelOpened(channel: ChannelClient.Channel) {
+        val ctx = appContext ?: return
+        val path = channel.path
+        val client = Wearable.getChannelClient(ctx)
+        if (path.startsWith(PATH_CH_WEBUI)) {
+            val moduleId = path.removePrefix(PATH_CH_WEBUI).trim()
+            if (!moduleId.matches(Regex("[A-Za-z0-9._-]+"))) return
+            val destDir = File(ctx.cacheDir, "magisk_webui/$moduleId")
+            runCatching {
+                val input = Tasks.await(client.getInputStream(channel), 20L, TimeUnit.SECONDS)
+                extractTarToDir(input, destDir)
+                onWebUiStagedOverBt?.invoke(moduleId, destDir.absolutePath)
+            }
+            runCatching { Tasks.await(client.close(channel), 3L, TimeUnit.SECONDS) }
+            return
+        }
+        if (path == PATH_CH_ICONS) {
+            val iconsDir = File(ctx.cacheDir, "watch_app_icons")
+            runCatching {
+                val input = Tasks.await(client.getInputStream(channel), 20L, TimeUnit.SECONDS)
+                extractTarToDir(input, iconsDir, clearFirst = false)
+                val labels = parseLabelsFile(File(iconsDir, "labels.json"))
+                onIconsImported?.invoke(labels, iconsDir.absolutePath)
+            }
+            runCatching { Tasks.await(client.close(channel), 3L, TimeUnit.SECONDS) }
+        }
+    }
+
+    /** Streams a local APK or Magisk module ZIP file directly to WatchHook over BT `ChannelClient`. */
+    fun streamFileOverChannel(
+        channelPath: String,
+        openInputStream: () -> InputStream,
+        onStatus: (String) -> Unit = {},
+    ): Pair<Boolean, String> {
+        val ctx = appContext ?: return false to "Application context unavailable"
+        _state.update { it.copy(busy = true, statusText = "Opening Bluetooth channel to WatchHook…") }
+        return try {
+            val nodes = Tasks.await(Wearable.getNodeClient(ctx).connectedNodes, 6L, TimeUnit.SECONDS)
+            val node = nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull()
+                ?: run {
+                    _state.update { it.copy(busy = false, statusText = "No connected Wear OS node found") }
+                    return false to "No connected Wear OS node found"
+                }
+            val channelClient = Wearable.getChannelClient(ctx)
+            val channel = Tasks.await(channelClient.openChannel(node.id, channelPath), 10L, TimeUnit.SECONDS)
+            val outStream = Tasks.await(channelClient.getOutputStream(channel), 10L, TimeUnit.SECONDS)
+            onStatus("Streaming file over Bluetooth Data Layer…")
+            openInputStream().use { input -> outStream.use { output -> input.copyTo(output) } }
+            runCatching { Tasks.await(channelClient.close(channel), 3L, TimeUnit.SECONDS) }
+            val msg = "Streamed file to ${node.displayName} over WatchHook BT; installing on watch…"
+            _state.update { it.copy(busy = false, statusText = msg) }
             true to msg
         } catch (t: Throwable) {
-            val msg = "WatchHook Data Layer send failed: ${t.message ?: t.javaClass.simpleName}"
+            val msg = "WatchHook BT stream failed: ${t.message ?: t.javaClass.simpleName}"
             _state.update { it.copy(busy = false, statusText = msg) }
             false to msg
         }
+    }
+
+    private fun extractTarToDir(rawStream: InputStream, destDir: File, clearFirst: Boolean = true) {
+        if (clearFirst) destDir.deleteRecursively()
+        destDir.mkdirs()
+        val destCanonical = destDir.canonicalFile
+        BufferedInputStream(rawStream).use { input ->
+            val hdr = ByteArray(512)
+            while (readFully(input, hdr)) {
+                if (hdr.all { it == 0.toByte() }) break
+                val name = extractTarString(hdr, 0, 100).trimStart('.', '/').trim()
+                val sizeStr = extractTarString(hdr, 124, 12).trim()
+                val size = sizeStr.toLongOrNull(8) ?: 0L
+                val typeFlag = hdr[156].toInt().toChar()
+                if (name.isNotEmpty() && typeFlag != '5' && typeFlag != 'x' && typeFlag != 'g') {
+                    val outFile = File(destCanonical, name).canonicalFile
+                    if (outFile.path.startsWith(destCanonical.path)) {
+                        outFile.parentFile?.mkdirs()
+                        outFile.outputStream().use { fos ->
+                            copyExactBytes(input, fos, size)
+                        }
+                    } else {
+                        skipExactBytes(input, size)
+                    }
+                } else if (size > 0L) {
+                    skipExactBytes(input, size)
+                }
+                val rem = (size % 512L).toInt()
+                if (rem > 0) skipExactBytes(input, (512 - rem).toLong())
+            }
+        }
+    }
+
+    private fun readFully(input: InputStream, buf: ByteArray): Boolean {
+        var off = 0
+        while (off < buf.size) {
+            val n = input.read(buf, off, buf.size - off)
+            if (n <= 0) return false
+            off += n
+        }
+        return true
+    }
+
+    private fun copyExactBytes(input: InputStream, out: java.io.OutputStream, total: Long) {
+        val buf = ByteArray(8192)
+        var left = total
+        while (left > 0L) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            left -= n
+        }
+    }
+
+    private fun skipExactBytes(input: InputStream, total: Long) {
+        var left = total
+        val buf = ByteArray(2048)
+        while (left > 0L) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (n <= 0) break
+            left -= n
+        }
+    }
+
+    private fun extractTarString(buf: ByteArray, offset: Int, len: Int): String {
+        var end = offset
+        val limit = minOf(buf.size, offset + len)
+        while (end < limit && buf[end] != 0.toByte()) end++
+        return String(buf, offset, end - offset, StandardCharsets.UTF_8)
+    }
+
+    private fun parseLabelsFile(file: File): Map<String, String> {
+        if (!file.isFile) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(file.readText(StandardCharsets.UTF_8))
+            buildMap {
+                obj.keys().forEach { k -> put(k, obj.optString(k, "")) }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     private fun sign(keyBytes: ByteArray, id: String, cmd: String, ts: Long, args: String): String {
@@ -389,11 +598,17 @@ class WatchHookBridgeRepository(
         private const val KEY_SPOOF_BOOTLOADER = "spoof_locked_bootloader"
         private const val KEY_UNLOCK_SHM = "unlock_watch_shm"
         private const val KEY_SPOOF_SAMSUNG = "spoof_manufacturer_samsung"
+        private const val KEY_ADB_WIFI = "adb_wifi_enabled"
         private const val KEY_CSC_CODE = "csc_spoof_code"
         private const val KEY_REMAP_PAY_PKG = "remap_pay_button_pkg"
         private const val KEY_DEFAULT_PAY_COMP = "default_payment_component"
         const val PATH_CMD = "/wearbridge/watchhook/cmd"
         const val PATH_ACK = "/wearbridge/watchhook/ack"
+        const val PATH_CH_PREFIX = "/wearbridge/watchhook/ch/"
+        const val PATH_CH_WEBUI = "${PATH_CH_PREFIX}webui|"
+        const val PATH_CH_ICONS = "${PATH_CH_PREFIX}icons"
+        const val PATH_CH_APK = "${PATH_CH_PREFIX}apk|"
+        const val PATH_CH_MODULE = "${PATH_CH_PREFIX}module|"
         private val MAGISK_COMMANDS = setOf(
             "MAGISK_STATUS",
             "MAGISK_MODULE_STATE",

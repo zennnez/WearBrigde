@@ -92,6 +92,9 @@ data class WatchAdbState(
     val lspModules: List<WatchLspModule> = emptyList(),
     val webUiModuleId: String = "",
     val webUiLocalDir: String = "",
+    val watchIconsDir: String = "",
+    val iconsVersion: Int = 0,
+    val installedWatchPackages: Set<String> = emptySet(),
     val installProgress: Float? = null,
     val installProgressLabel: String = "",
     val busy: Boolean = false,
@@ -329,6 +332,197 @@ class WatchAdbRepository(
             )
         }
         return ok to status
+    }
+
+    /** Queries installed watch packages (`pm list packages`) so Debloater hides missing packages. */
+    fun refreshInstalledWatchPackages(): Set<String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return _state.value.installedWatchPackages
+        val res = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell 'pm list packages 2>/dev/null'",
+            timeoutSec = 15L,
+        )
+        if (!res.ok) return _state.value.installedWatchPackages
+        val pkgs = res.text.lines()
+            .mapNotNull { line ->
+                val raw = line.trim()
+                if (raw.startsWith("package:")) raw.removePrefix("package:").trim() else null
+            }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (pkgs.isNotEmpty()) {
+            _state.update { it.copy(installedWatchPackages = pkgs) }
+        }
+        return pkgs
+    }
+
+    /** Executes single-package `disable`, `enable`, or `uninstall` cleanly (handling `--user 0`). */
+    fun runDebloatPackageAction(action: String, packageName: String): Pair<Boolean, String> {
+        val pkg = packageName.trim()
+        if (!pkg.matches(Regex("^[a-zA-Z0-9._-]+$"))) return false to "Invalid package name: $pkg"
+        if (action != "enable" && pkg in WatchDebloatCatalog.PROTECTED_PACKAGES) {
+            return false to "Refused: $pkg is a core watch package"
+        }
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        _state.update { it.copy(busy = true, statusText = "Running $action on $pkg…") }
+        val watchCmd = when (action) {
+            "enable" -> "pm enable ${shellQuote(pkg)} 2>&1"
+            "disable" -> "pm disable-user --user 0 ${shellQuote(pkg)} 2>&1"
+            "uninstall" ->
+                "if ! pm path ${shellQuote(pkg)} >/dev/null 2>&1; then echo 'NOT_INSTALLED: $pkg'; exit 1; fi; " +
+                    "(pm uninstall -k --user 0 ${shellQuote(pkg)} 2>&1 || pm uninstall ${shellQuote(pkg)} 2>&1)"
+            else -> return false to "Unsupported package action: $action"
+        }
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(watchCmd)}", timeoutSec = 20L)
+        val out = res.text
+        val missing = out.contains("NOT_INSTALLED:")
+        val failed = missing || !res.ok || out.contains("Failure", ignoreCase = true) || out.contains("DELETE_FAILED", ignoreCase = true)
+        val summary = when {
+            missing -> "$pkg is already missing / not installed on watch"
+            action == "uninstall" && !failed -> "Uninstalled $pkg for user 0"
+            action == "disable" && !failed -> "Froze $pkg"
+            action == "enable" && !failed -> "Enabled $pkg"
+            else -> "Package $action failed for $pkg: ${out.lines().firstOrNull { it.isNotBlank() }.orEmpty()}"
+        }
+        _state.update { cur ->
+            val updatedInstalled = if (action == "uninstall" && (!failed || missing)) {
+                cur.installedWatchPackages - pkg
+            } else {
+                cur.installedWatchPackages
+            }
+            cur.copy(
+                busy = false,
+                installedWatchPackages = updatedInstalled,
+                statusText = summary,
+                lastOutput = out.ifBlank { summary },
+            )
+        }
+        return !failed to summary
+    }
+
+    /** Executes `WatchPluginCommand` equivalents directly over ADB/su when WatchLink is not installed. */
+    fun runWatchToolkitCommandOverAdb(commandWire: String, argsJson: String): Triple<Boolean, String, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return Triple(false, "Watch ADB not connected", "")
+        val args = runCatching {
+            if (argsJson.isBlank()) org.json.JSONObject() else org.json.JSONObject(argsJson)
+        }.getOrElse { org.json.JSONObject() }
+        if (commandWire == "PACKAGE_MANAGE") {
+            val act = args.optString("action", "list")
+            if (act in setOf("disable", "enable", "uninstall")) {
+                val r = runDebloatPackageAction(act, args.optString("pkg", ""))
+                return Triple(r.first, r.second, _state.value.lastOutput)
+            }
+        }
+        _state.update { it.copy(busy = true, statusText = "Running $commandWire over ADB…") }
+        val shellScript = buildToolkitShellForAdb(commandWire, args)
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(shellScript)}", timeoutSec = 30L)
+        val ok = res.ok && !res.text.contains("Failure", ignoreCase = true)
+        val summary = res.text.lines().lastOrNull { it.isNotBlank() } ?: "$commandWire finished"
+        _state.update { it.copy(busy = false, statusText = summary, lastOutput = res.text.ifBlank { summary }) }
+        return Triple(ok, summary, res.text)
+    }
+
+    private fun buildToolkitShellForAdb(commandWire: String, args: org.json.JSONObject): String = when (commandWire) {
+        "SHM_TOOLKIT", "UNLOCK_SLEEP_APNEA" -> {
+            val act = if (commandWire == "UNLOCK_SLEEP_APNEA") "unlock_apnea" else args.optString("action", "status")
+            val pkg = PackageNames.SHM
+            if (act == "status") {
+                "echo PKG=\$(pm path $pkg 2>/dev/null); settings get global health_platform_developer_mode; " +
+                    "su -c 'head -n 40 /data/user/0/$pkg/shared_prefs/${pkg}_preferences.xml 2>/dev/null || echo NO_PREFS'"
+            } else {
+                "dumpsys deviceidle whitelist +$pkg 2>/dev/null || true; " +
+                    "pm grant $pkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
+                    "pm grant $pkg android.permission.BODY_SENSORS_BACKGROUND 2>/dev/null || true; " +
+                    "settings put global health_platform_developer_mode 1 2>/dev/null || true; " +
+                    "settings put secure health_platform_developer_mode 1 2>/dev/null || true; " +
+                    "settings put global wear_health_platform_dev_mode 1 2>/dev/null || true; " +
+                    "am force-stop $pkg 2>/dev/null || true; echo SHM_TOOLKIT_${act}_DONE"
+            }
+        }
+        "SHEALTH_LABS" -> {
+            val act = args.optString("action", "status")
+            val pkg = "com.samsung.android.wear.shealth"
+            if (act == "status") {
+                "echo SHEALTH=\$(pm path $pkg 2>/dev/null); su -c 'ls /data/user/0/$pkg/shared_prefs/ 2>/dev/null || echo NO_PREFS'"
+            } else {
+                "settings put global wear_health_platform_dev_mode 1 2>/dev/null || true; " +
+                    "pm grant $pkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
+                    "pm grant $pkg android.permission.ACTIVITY_RECOGNITION 2>/dev/null || true; " +
+                    "am force-stop $pkg 2>/dev/null || true; echo SHEALTH_LABS_${act}_DONE"
+            }
+        }
+        "FOTA_GUARD" -> {
+            val act = args.optString("action", "status")
+            if (act == "status") {
+                "pm list packages -e com.wssyncmldm com.sec.android.soagent; echo ===DISABLED===; pm list packages -d com.wssyncmldm com.sec.android.soagent"
+            } else {
+                val op = if (act == "restore") "pm enable" else "pm disable-user --user 0"
+                "su -c 'for p in com.wssyncmldm com.sec.android.soagent com.samsung.android.wearable.setupwizard.fota; do $op \"\$p\" 2>&1 || true; done'"
+            }
+        }
+        "NATIVE_APPS" -> {
+            val act = args.optString("action", "status")
+            val pkg = args.optString("pkg", "")
+            val targets = listOf(
+                "com.samsung.android.watch.cameracontroller",
+                "com.samsung.android.watch.watchface.portrait",
+                "com.samsung.android.app.sreminder",
+            )
+            when {
+                act == "status" -> targets.joinToString("; ") { p -> "echo \"$p=\$(pm list packages -e $p | wc -l)\"" }
+                act == "enable_all" -> targets.joinToString("; ") { p -> "pm enable $p 2>&1 || true" }
+                else -> "pm enable ${shellQuote(pkg)} 2>&1"
+            }
+        }
+        "POWER_OPTIMIZE" -> {
+            when (args.optString("action", "audit")) {
+                "audit" -> "dumpsys battery 2>/dev/null | head -n 25; pm list packages -d | wc -l; settings get global cached_apps_freezer"
+                "apply_safe", "tune_doze" -> "settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0; settings put global cached_apps_freezer enabled; echo SAFE_SAVER_APPLIED"
+                "apply_deep" -> "settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0; settings put global cached_apps_freezer enabled; settings put global device_idle_constants inactive_to=300000,light_after_inactive_to=60000,min_deep_maintenance_time=3600000; echo DEEP_SAVER_APPLIED"
+                else -> "settings delete global device_idle_constants 2>/dev/null || true; settings put global wifi_scan_always_enabled 1; settings put global ble_scan_always_enabled 1; echo POWER_RESTORED"
+            }
+        }
+        "MODE_CONTROL" -> {
+            val act = args.optString("action", "status")
+            val v = if (args.optString("value") == "on" || args.optString("value") == "priority") 1 else 0
+            when (act) {
+                "status" -> "echo ZEN=\$(settings get global zen_mode); echo THEATER=\$(settings get global theater_mode_on); echo BEDTIME=\$(settings get global bedtime_mode_on); echo POWER_SAVE=\$(settings get global low_power)"
+                "bedtime" -> "settings put global bedtime_mode_on $v; echo BEDTIME=$v"
+                "theater" -> "settings put global theater_mode_on $v; echo THEATER=$v"
+                "dnd" -> "cmd notification set_dnd ${if (v == 1) "priority" else "off"}; echo DND=$v"
+                "battery_saver" -> "settings put global low_power $v; echo LOW_POWER=$v"
+                "water_lock" -> "settings put system clockwork_water_lock_state $v 2>/dev/null || true; echo WATER_LOCK=$v"
+                else -> "cmd connectivity airplane-mode ${if (v == 1) "enable" else "disable"} 2>/dev/null || true"
+            }
+        }
+        "SYSTEM_TWEAKS" -> {
+            when (args.optString("action", "status")) {
+                "status" -> "echo ANIM=\$(settings get global animator_duration_scale); echo TIMEOUT=\$(settings get system screen_off_timeout); echo ADB_WIFI=\$(settings get global adb_wifi_enabled); wm density"
+                "anim" -> {
+                    val s = args.optString("scale", "0.5")
+                    "settings put global window_animation_scale $s; settings put global transition_animation_scale $s; settings put global animator_duration_scale $s; echo ANIM=$s"
+                }
+                "timeout" -> {
+                    val ms = args.optLong("ms", 30_000L)
+                    "settings put system screen_off_timeout $ms; echo TIMEOUT=$ms"
+                }
+                "adb" -> {
+                    val v = if (args.optBoolean("enabled", true)) 1 else 0
+                    "settings put global adb_wifi_enabled $v; settings put global adb_allowed_connection_time 0; echo ADB_WIFI=$v"
+                }
+                "density" -> {
+                    val d = args.optString("dpi", "0").toIntOrNull() ?: 0
+                    if (d in 160..480) "wm density $d" else "wm density reset"
+                }
+                else -> "echo TWEAK_APPLIED"
+            }
+        }
+        "DIAGNOSTICS" -> when (args.optString("action", "snapshot")) {
+            "logcat" -> "logcat -d -t ${args.optInt("lines", 150).coerceIn(20, 400)}"
+            "prefs_list" -> "su -c 'ls -la /data/user/0/com.samsung.android.wear.shealth/shared_prefs/ 2>/dev/null || echo NO_PREFS'"
+            else -> "getprop ro.product.model; getprop ro.build.display.id; getprop ro.csc.sales_code; uptime; free -m"
+        }
+        "CSC_SPOOF" -> "echo SALES=\$(getprop ro.csc.sales_code); echo ISO=\$(getprop ro.csc.countryiso_code)"
+        else -> "echo PACKAGE_MANAGE_LIST; pm list packages -e --user 0 | head -n 40"
     }
 
     fun runDebloatPreset(preset: WatchDebloatCatalog.DebloatPreset, restore: Boolean): Pair<Boolean, String> {
@@ -1011,6 +1205,16 @@ class WatchAdbRepository(
         } else {
             "Watch Magisk root inactive or unreadable"
         }
+        val iconsDir = appContext?.let { File(it.cacheDir, "watch_app_icons") }
+        val cachedLabels = iconsDir?.let { loadCachedLabels(File(it, "labels.json")) }.orEmpty()
+        val enrichedSuApps = if (cachedLabels.isEmpty()) {
+            suApps
+        } else {
+            suApps.map { app ->
+                val lbl = cachedLabels[app.packageName].orEmpty()
+                if (lbl.isNotBlank()) app.copy(appName = lbl) else app
+            }
+        }
         _state.update {
             it.copy(
                 busy = false,
@@ -1018,9 +1222,15 @@ class WatchAdbRepository(
                 magiskVersion = magiskVer,
                 zygiskEnabled = zygisk,
                 denylistEnabled = denylist,
-                magiskModules = modules,
+                magiskModules = modules.map { m ->
+                    val isVectorOrLsp = m.id.contains("vector", ignoreCase = true) ||
+                        m.id.contains("lsposed", ignoreCase = true)
+                    if (isVectorOrLsp && !m.hasWebUi) m.copy(hasWebUi = true) else m
+                },
                 magiskSuPolicies = policies,
-                watchSuApps = suApps,
+                watchSuApps = enrichedSuApps,
+                watchIconsDir = iconsDir?.absolutePath ?: it.watchIconsDir,
+                installedWatchPackages = pkgUidPairs.map { p -> p.first }.toSet(),
                 statusText = summary,
                 lastOutput = res.text,
             )
@@ -1028,19 +1238,93 @@ class WatchAdbRepository(
         return ok to summary
     }
 
-    /** Extracts `/data/adb/modules/[moduleId]/webroot` to local cache so phone WebView can render the module WebUI. */
+    /** Triggers WatchHook on the watch to export app labels + 40x40 PNG icons and pulls them over ADB. */
+    fun syncWatchAppIconsOverAdb(): Pair<Boolean, String> {
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
+        val ctx = appContext ?: return false to "Application context unavailable"
+        val iconsDir = File(ctx.cacheDir, "watch_app_icons")
+        iconsDir.mkdirs()
+        val cacheOwnerCmd = "OWNER=\$(stat -c '%u:%g' ${shellQuote(ctx.cacheDir.absolutePath)} 2>/dev/null || echo ''); "
+        val triggerRes = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell " +
+                shellQuote(
+                    "am broadcast -n cn.com.nameidi.wearbridge/.WatchHookCommandReceiver " +
+                        "-a cn.com.nameidi.wearbridge.watchhook.ACTION_COMMAND --es cmd EXPORT_APP_ICONS >/dev/null 2>&1 || true; " +
+                        "for i in 1 2 3 4 5 6; do test -s /data/local/tmp/wearbridge_icons.tar && break; sleep 0.5; done; " +
+                        "test -s /data/local/tmp/wearbridge_icons.tar && echo ICONS_READY=1",
+                ),
+            timeoutSec = 15L,
+        )
+        if (!triggerRes.ok || !triggerRes.text.contains("ICONS_READY=1")) {
+            return false to "WatchHook icon export unavailable (push WatchHook APK first)"
+        }
+        val pullCmd = cacheOwnerCmd +
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} exec-out 'cat /data/local/tmp/wearbridge_icons.tar 2>/dev/null' " +
+            "| tar -xf - -C ${shellQuote(iconsDir.absolutePath)} && " +
+            "if [ -n \"\$OWNER\" ]; then chown -R \"\$OWNER\" ${shellQuote(iconsDir.absolutePath)} 2>/dev/null || true; fi && " +
+            "chmod -R a+rX ${shellQuote(iconsDir.absolutePath)} && test -f ${shellQuote("${iconsDir.absolutePath}/labels.json")}"
+        val pullRes = shell.exec(pullCmd, timeoutSec = 20L)
+        if (!pullRes.ok) {
+            return false to "Failed pulling watch icons: ${pullRes.text}"
+        }
+        val labels = loadCachedLabels(File(iconsDir, "labels.json"))
+        applyImportedAppIcons(labels, iconsDir.absolutePath)
+        return true to "Synced ${labels.size} watch app names & icons"
+    }
+
+    fun applyImportedAppIcons(labels: Map<String, String>, iconsDir: String) {
+        _state.update { cur ->
+            val updatedApps = cur.watchSuApps.map { app ->
+                val lbl = labels[app.packageName].orEmpty()
+                if (lbl.isNotBlank()) app.copy(appName = lbl) else app
+            }
+            cur.copy(
+                watchSuApps = updatedApps,
+                watchIconsDir = iconsDir.ifBlank { cur.watchIconsDir },
+                iconsVersion = cur.iconsVersion + 1,
+                installedWatchPackages = if (labels.isNotEmpty()) labels.keys else cur.installedWatchPackages,
+            )
+        }
+    }
+
+    private fun loadCachedLabels(file: File): Map<String, String> {
+        if (!file.isFile) return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(file.readText(Charsets.UTF_8))
+            buildMap {
+                obj.keys().forEach { k ->
+                    val v = obj.optString(k, "").trim()
+                    if (v.isNotEmpty()) put(k, v)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** Extracts `/data/adb/modules/[moduleId]/webroot` (or built-in Vector WebUI) so phone WebView renders cleanly. */
     fun stageModuleWebUi(moduleId: String): Pair<Boolean, String> {
         if (!moduleId.matches(Regex("[A-Za-z0-9._-]+"))) return false to "Invalid module id"
         val (adbBin, serial) = ensureReadyEndpoint() ?: return false to "Watch ADB not connected"
         val ctx = appContext ?: return false to "Application context unavailable"
         val outDir = File(ctx.cacheDir, "magisk_webui/$moduleId")
+        val isVectorOrLsp = moduleId.contains("vector", ignoreCase = true) ||
+            moduleId.contains("lsposed", ignoreCase = true)
         _state.update { it.copy(busy = true, statusText = "Loading WebUI for $moduleId…") }
-        val extractCmd = "rm -rf ${shellQuote(outDir.absolutePath)} && mkdir -p ${shellQuote(outDir.absolutePath)} && " +
+        val checkDir = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell " +
+                shellQuote("su -c 'if [ -f /data/adb/modules/$moduleId/webroot/index.html ] || [ -f /data/adb/modules/$moduleId/webroot/index.htm ]; then echo HAS_WEB=1; else echo HAS_WEB=0; fi'"),
+            timeoutSec = 10L,
+        )
+        if (!checkDir.text.contains("HAS_WEB=1") && isVectorOrLsp) {
+            return stageBuiltInVectorWebUi(moduleId)
+        }
+        val extractCmd = "OWNER=\$(stat -c '%u:%g' ${shellQuote(ctx.cacheDir.absolutePath)} 2>/dev/null || echo ''); " +
+            "rm -rf ${shellQuote(outDir.absolutePath)} && mkdir -p ${shellQuote(outDir.absolutePath)} && " +
             "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} exec-out " +
             shellQuote("su -c 'tar -C /data/adb/modules/$moduleId/webroot -cf - . 2>/dev/null' 2>/dev/null") +
             " | tar -xf - -C ${shellQuote(outDir.absolutePath)} && " +
             "if [ ! -f ${shellQuote("${outDir.absolutePath}/index.html")} ] && [ -f ${shellQuote("${outDir.absolutePath}/index.htm")} ]; then " +
             "cp ${shellQuote("${outDir.absolutePath}/index.htm")} ${shellQuote("${outDir.absolutePath}/index.html")}; fi && " +
+            "if [ -n \"\$OWNER\" ]; then chown -R \"\$OWNER\" ${shellQuote(outDir.absolutePath)} 2>/dev/null || true; fi && " +
             "chmod -R a+rX ${shellQuote(outDir.absolutePath)} && test -f ${shellQuote("${outDir.absolutePath}/index.html")}"
         val res = shell.exec(extractCmd, timeoutSec = 20L)
         _state.update { it.copy(busy = false) }
@@ -1049,6 +1333,30 @@ class WatchAdbRepository(
             true to outDir.absolutePath
         } else {
             false to "Failed loading WebUI for $moduleId: ${res.text}"
+        }
+    }
+
+    fun stageBuiltInVectorWebUi(moduleId: String): Pair<Boolean, String> {
+        val ctx = appContext ?: return false to "Application context unavailable"
+        val outDir = File(ctx.cacheDir, "magisk_webui/$moduleId")
+        return try {
+            outDir.deleteRecursively()
+            outDir.mkdirs()
+            val htmlBytes = ctx.assets.open("vector_webui/index.html").use { it.readBytes() }
+            File(outDir, "index.html").writeBytes(htmlBytes)
+            _state.update { it.copy(busy = false, webUiModuleId = moduleId, webUiLocalDir = outDir.absolutePath) }
+            true to outDir.absolutePath
+        } catch (t: Throwable) {
+            _state.update { it.copy(busy = false) }
+            false to "Failed preparing Vector WebUI: ${t.message}"
+        }
+    }
+
+    fun openStagedWebUi(moduleId: String, localDir: String) {
+        if (localDir == "__BUILTIN__") {
+            stageBuiltInVectorWebUi(moduleId)
+        } else {
+            _state.update { it.copy(busy = false, webUiModuleId = moduleId, webUiLocalDir = localDir) }
         }
     }
 
@@ -1075,14 +1383,31 @@ class WatchAdbRepository(
         watchSuApps: List<WatchSuApp> = emptyList(),
     ) {
         _state.update { cur ->
+            val existingLabels = cur.watchSuApps.associate { it.packageName to it.appName }
+            val mergedApps = if (watchSuApps.isNotEmpty()) {
+                watchSuApps.map { app ->
+                    if (app.appName.isNotBlank()) app else app.copy(appName = existingLabels[app.packageName].orEmpty())
+                }
+            } else {
+                cur.watchSuApps
+            }
             cur.copy(
                 watchRootActive = magiskVersion.isNotBlank() || cur.watchRootActive,
                 magiskVersion = magiskVersion.ifBlank { cur.magiskVersion },
                 zygiskEnabled = zygiskEnabled,
                 denylistEnabled = denylistEnabled,
-                magiskModules = modules,
+                magiskModules = modules.map { m ->
+                    val isVectorOrLsp = m.id.contains("vector", ignoreCase = true) ||
+                        m.id.contains("lsposed", ignoreCase = true)
+                    if (isVectorOrLsp && !m.hasWebUi) m.copy(hasWebUi = true) else m
+                },
                 magiskSuPolicies = suPolicies,
-                watchSuApps = if (watchSuApps.isNotEmpty()) watchSuApps else cur.watchSuApps,
+                watchSuApps = mergedApps,
+                installedWatchPackages = if (mergedApps.isNotEmpty()) {
+                    mergedApps.map { it.packageName }.toSet()
+                } else {
+                    cur.installedWatchPackages
+                },
             )
         }
     }

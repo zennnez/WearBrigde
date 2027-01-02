@@ -163,6 +163,10 @@ class WatchHookEntry : IXposedHookLoadPackage {
             "isSupportVideoMode",
             "isSupportZoom",
             "isSupportLensSwitch",
+            "isSupportRecording",
+            "isSupportCapture",
+            "isSupportFlash",
+            "isSupportTimer",
         )
         for (clsName in candidateClasses) {
             val cls = XposedHelpers.findClassIfExists(clsName, cl) ?: continue
@@ -259,6 +263,9 @@ class WatchHookEntry : IXposedHookLoadPackage {
             "/vendor/bin/su",
             "/data/adb/magisk",
             "/data/adb/ksu",
+            "/data/adb/lspd",
+            "/data/adb/modules",
+            "/debug_ramdisk/.magisk",
         )
     }
 }

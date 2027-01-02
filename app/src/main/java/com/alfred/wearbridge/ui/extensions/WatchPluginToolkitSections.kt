@@ -85,10 +85,14 @@ fun WatchPluginToolkitSections(
 ) {
     val colors = WearBridgeTheme.colors
     val plugin = state.watchPlugin
-    val canSend = plugin.connected &&
+    val watchPluginReady = plugin.connected &&
         !plugin.executing &&
         !plugin.silentApkUploading &&
         plugin.securityError == null
+    val adbReady = state.watchAdb.connected && !state.watchAdb.busy
+    val watchHookReady = (state.watchHook.moduleInstalled || state.watchTelemetry.connectionType.isConnected) &&
+        !state.watchHook.busy
+    val canSend = watchPluginReady || adbReady || watchHookReady
 
     var pendingConfirm by remember { mutableStateOf<PendingCommandConfirm?>(null) }
     var showPkgDialog by remember { mutableStateOf(false) }
@@ -822,7 +826,7 @@ fun WatchPluginToolkitSections(
         // Accordion 5: Wireless ADB & Watch Automation (Direct Watch Commands)
         // =====================================================================
         val adb = state.watchAdb
-        val canWatchAutomation = canSend || (adb.connected && !adb.busy)
+        val canWatchAutomation = canSend || adbReady
         CollapsibleSectionCard(
             title = "Wireless ADB & Watch Automation",
             subtitle = if (adb.connected) {
@@ -894,7 +898,7 @@ fun WatchPluginToolkitSections(
                 )
                 ToolkitCommandChip(
                     text = "Run Watch Shell Command",
-                    enabled = adb.connected && !adb.busy,
+                    enabled = canWatchAutomation,
                     onClick = { showAdbShellDialog = true },
                 )
                 ToolkitCommandChip(
@@ -919,12 +923,12 @@ fun WatchPluginToolkitSections(
                 )
                 ToolkitCommandChip(
                     text = "Custom Home Launcher",
-                    enabled = adb.connected && !adb.busy,
+                    enabled = canWatchAutomation,
                     onClick = { showCustomLauncherDialog = true },
                 )
                 ToolkitCommandChip(
                     text = "Reboot Watch",
-                    enabled = adb.connected && !adb.busy,
+                    enabled = canWatchAutomation,
                     onClick = { onAction(AppUiAction.RebootWatchAdb) },
                 )
             }
@@ -974,17 +978,18 @@ fun WatchPluginToolkitSections(
     // Dialog 1b: UAD / GitHub Watch Debloat Presets (Batch WatchLink + Wireless ADB + Script Copy)
     DebloatPresetsDialog(
         show = showDebloatPresetsDialog,
-        canSendWatchLink = canSend,
-        adbConnected = state.watchAdb.connected && !state.watchAdb.busy,
+        canSendWatchLink = watchPluginReady || watchHookReady,
+        adbConnected = adbReady,
+        installedPackages = state.watchAdb.installedWatchPackages,
+        onRefreshInstalled = { onAction(AppUiAction.RefreshWatchInstalledPackages) },
         onDismiss = { showDebloatPresetsDialog = false },
-        onRunPackageAction = { action, pkg, preferAdb ->
-            showDebloatPresetsDialog = false
-            if (preferAdb) {
-                val cmd = if (action == "enable") "pm enable $pkg" else "pm disable-user --user 0 $pkg"
-                onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = false))
-            } else {
-                dispatch(WatchPluginCommand.PACKAGE_MANAGE, argsObj("action" to action, "pkg" to pkg))
-            }
+        onRunPackageAction = { action, pkg, _ ->
+            onAction(
+                AppUiAction.RunWatchPluginCommand(
+                    WatchPluginCommand.PACKAGE_MANAGE,
+                    argsObj("action" to action, "pkg" to pkg),
+                ),
+            )
         },
         onRunBatchPreset = { presetId, restore, preferAdb ->
             showDebloatPresetsDialog = false
@@ -1754,6 +1759,8 @@ internal fun DebloatPresetsDialog(
     show: Boolean,
     canSendWatchLink: Boolean,
     adbConnected: Boolean,
+    installedPackages: Set<String> = emptySet(),
+    onRefreshInstalled: () -> Unit = {},
     onDismiss: () -> Unit,
     onRunPackageAction: (action: String, pkg: String, preferAdb: Boolean) -> Unit,
     onRunBatchPreset: (presetId: String, restore: Boolean, preferAdb: Boolean) -> Unit,
@@ -1764,17 +1771,29 @@ internal fun DebloatPresetsDialog(
     val clipboard = LocalClipboardManager.current
     var selectedId by remember(show) { mutableStateOf(WatchDebloatCatalog.PRESETS.first().id) }
     var copiedMessage by remember(show) { mutableStateOf<String?>(null) }
+    var showMissing by remember(show) { mutableStateOf(false) }
     var preferAdb by remember(show, adbConnected, canSendWatchLink) {
         mutableStateOf(adbConnected || !canSendWatchLink)
     }
+    androidx.compose.runtime.LaunchedEffect(show, adbConnected, canSendWatchLink) {
+        if (show && (adbConnected || canSendWatchLink)) {
+            onRefreshInstalled()
+        }
+    }
     val preset = WatchDebloatCatalog.PRESETS.firstOrNull { it.id == selectedId }
         ?: WatchDebloatCatalog.PRESETS.first()
+    val installedInPreset = remember(preset, installedPackages) {
+        if (installedPackages.isEmpty()) preset.packages else preset.packages.filter { it.packageName in installedPackages }
+    }
+    val visiblePackages = remember(preset, installedPackages, showMissing) {
+        if (installedPackages.isEmpty() || showMissing) preset.packages else installedInPreset
+    }
     val canRunBatch = if (preferAdb) adbConnected else canSendWatchLink
 
     WindowDialog(
         show = show,
         title = "UAD / GitHub Watch Debloat",
-        summary = "Run curated Galaxy Watch debloat presets directly on your watch via Wireless ADB or WatchLink, or copy the script.",
+        summary = "Run curated Galaxy Watch debloat presets directly on your watch via Wireless ADB or WatchHook/WatchLink.",
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1820,7 +1839,7 @@ internal fun DebloatPresetsDialog(
             ) {
                 val transportOptions = listOf(
                     true to if (adbConnected) "Transport: Wireless ADB" else "Wireless ADB (Offline)",
-                    false to if (canSendWatchLink) "Transport: WatchLink" else "WatchLink (Offline)",
+                    false to if (canSendWatchLink) "Transport: BT Plugin" else "BT Plugin (Offline)",
                 )
                 for ((isAdb, label) in transportOptions) {
                     val selected = preferAdb == isAdb
@@ -1843,18 +1862,73 @@ internal fun DebloatPresetsDialog(
                         )
                     }
                 }
+                if (installedPackages.isNotEmpty()) {
+                    ToolkitCommandChip(
+                        text = if (showMissing) "Hide Missing" else "Show Missing (${preset.packages.size - installedInPreset.size})",
+                        enabled = true,
+                        onClick = { showMissing = !showMissing },
+                    )
+                }
             }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Text(
+                text = if (installedPackages.isNotEmpty()) {
+                    "Installed on watch: ${installedInPreset.size}/${preset.packages.size} packages"
+                } else {
+                    "All ${preset.packages.size} preset packages shown (connect ADB or WatchHook to filter)"
+                },
+                style = type.monoMeta,
+                color = colors.inkTertiary,
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                for (pkg in preset.packages) {
-                    ToolkitCommandChip(
-                        text = "Freeze ${pkg.label}",
-                        enabled = canRunBatch,
-                        onClick = { onRunPackageAction("disable", pkg.packageName, preferAdb) },
+                if (visiblePackages.isEmpty()) {
+                    Text(
+                        text = "All packages in ${preset.title} are already removed or not installed on your watch.",
+                        style = type.caption,
+                        color = colors.inkTertiary,
                     )
+                } else {
+                    for (pkg in visiblePackages) {
+                        val isInstalled = installedPackages.isEmpty() || pkg.packageName in installedPackages
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = pkg.label + if (!isInstalled) " (Missing)" else "",
+                                    style = type.caption.copy(fontWeight = FontWeight.Medium),
+                                    color = if (isInstalled) colors.inkPrimary else colors.inkTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = pkg.packageName,
+                                    style = type.monoMeta,
+                                    color = colors.inkTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            ToolkitCommandChip(
+                                text = "Freeze",
+                                enabled = canRunBatch && isInstalled,
+                                onClick = { onRunPackageAction("disable", pkg.packageName, preferAdb) },
+                            )
+                            ToolkitCommandChip(
+                                text = "Uninstall",
+                                enabled = canRunBatch && isInstalled,
+                                caution = true,
+                                onClick = { onRunPackageAction("uninstall", pkg.packageName, preferAdb) },
+                            )
+                        }
+                    }
                 }
             }
             copiedMessage?.let { msg ->
@@ -1869,8 +1943,8 @@ internal fun DebloatPresetsDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
-                    text = "Freeze All (${preset.packages.size})",
-                    enabled = canRunBatch,
+                    text = "Freeze All (${visiblePackages.size})",
+                    enabled = canRunBatch && visiblePackages.isNotEmpty(),
                     onClick = { onRunBatchPreset(preset.id, false, preferAdb) },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -2331,6 +2405,18 @@ internal fun WatchRootLspSuiteDialog(
                             AppUiAction.ToggleWatchHookSetting(
                                 "unlockWatchShm",
                                 !watchHook.unlockWatchShm,
+                            ),
+                        )
+                    },
+                )
+                ToolkitCommandChip(
+                    text = "ADB Wi-Fi (BT): ${if (watchHook.adbWifiEnabled) "ON" else "OFF"}",
+                    enabled = ready,
+                    onClick = {
+                        onAction(
+                            AppUiAction.ToggleWatchHookSetting(
+                                "adbWifiEnabled",
+                                !watchHook.adbWifiEnabled,
                             ),
                         )
                     },

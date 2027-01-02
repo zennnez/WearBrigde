@@ -1,11 +1,21 @@
 package com.alfred.wearbridge.watchhook
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.Wearable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
 
 /**
  * Executes privileged root (`su`) and local configuration actions on the watch.
@@ -19,20 +29,29 @@ object WatchHookActionExecutor {
         val payload: String,
     )
 
-    fun execute(context: Context, cmd: String, argsJson: String): ActionResult {
+    fun execute(
+        context: Context,
+        cmd: String,
+        argsJson: String,
+        sourceNodeId: String? = null,
+    ): ActionResult {
         val args = runCatching {
             if (argsJson.isBlank()) JSONObject() else JSONObject(argsJson)
         }.getOrElse { JSONObject() }
 
         return when (cmd) {
-            "PING", "GET_STATUS" -> handleGetStatus(context)
+            "PING", "GET_STATUS" -> handleGetStatus(context, args)
             "SYNC_CONFIG" -> handleSyncConfig(context, args)
+            "ENABLE_ADB_WIFI" -> handleEnableAdbWifi(context, args)
             "SET_PAYMENT_APP" -> handleSetPaymentApp(context, args)
             "PREP_CAMERA" -> handlePrepCamera()
             "TOGGLE_FOTA" -> handleToggleFota(args)
             "SET_MODE" -> handleSetMode(args)
             "SET_TWEAKS" -> handleSetTweaks(args)
             "RUN_SHELL" -> handleRunShell(args)
+            "TOOLKIT_CMD" -> handleToolkitCmd(context, args)
+            "STAGE_WEBUI" -> handleStageWebUi(context, args, sourceNodeId)
+            "EXPORT_APP_ICONS" -> handleExportAppIcons(context, args, sourceNodeId)
             "MAGISK_STATUS" -> handleMagiskStatus(context)
             "MAGISK_MODULE_STATE" -> handleMagiskModuleState(context, args)
             "MAGISK_SET_SETTING" -> handleMagiskSetSetting(context, args)
@@ -49,14 +68,27 @@ object WatchHookActionExecutor {
         }
     }
 
-    private fun handleGetStatus(context: Context): ActionResult {
+    private fun handleGetStatus(context: Context, args: JSONObject = JSONObject()): ActionResult {
         val cfg = WatchHookConfig.loadLocal(context)
+        val ensureAdb = args.optBoolean("ensureAdbWifi", cfg.adbWifiEnabled)
+        val adbSetup = if (ensureAdb) {
+            "settings put global development_settings_enabled 1 2>/dev/null || true; " +
+                "settings put global adb_enabled 1 2>/dev/null || true; " +
+                "settings put global adb_allowed_connection_time 0 2>/dev/null || true; " +
+                "settings put global adb_wifi_enabled 1 2>/dev/null || true; "
+        } else {
+            ""
+        }
         val out = execSu(
-            "echo ROOT=\$(id -u); " +
+            adbSetup +
+                "echo ROOT=\$(id -u); " +
                 "echo MAGISK=\$(magisk -v 2>/dev/null || echo none); " +
                 "echo DEF_PAY=\$(settings get secure nfc_payment_default_component 2>/dev/null); " +
                 "echo WALLET_ROLE=\$(cmd role get-role-holders android.app.role.WALLET 2>/dev/null | tr '\n' ' '); " +
                 "echo NFC=\$(settings get global nfc_on 2>/dev/null); " +
+                "echo ADB_WIFI=\$(settings get global adb_wifi_enabled 2>/dev/null); " +
+                "echo WLAN_IP=\$(ip -o -4 addr show wlan0 2>/dev/null | awk '{print \$4}' | cut -d/ -f1 | head -n 1); " +
+                "echo ADB_PORTS=\$( (ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | awk '/adbd/{print \$4}' | tr '\n' ' '); " +
                 "echo HCE_LIST=; pm query-services --brief -a android.nfc.cardemulation.action.HOST_APDU_SERVICE 2>/dev/null | grep '/' || true; " +
                 "echo FOTA=\$(pm list packages -d com.wssyncmldm 2>/dev/null | wc -l)",
         )
@@ -66,8 +98,16 @@ object WatchHookActionExecutor {
         val defPay = lines.firstOrNull { it.startsWith("DEF_PAY=") }?.substringAfter('=')?.trim().orEmpty()
         val walletRole = lines.firstOrNull { it.startsWith("WALLET_ROLE=") }?.substringAfter('=')?.trim().orEmpty()
         val nfcOn = lines.firstOrNull { it.startsWith("NFC=") }?.substringAfter('=')?.trim() == "1"
+        val adbWifi = lines.firstOrNull { it.startsWith("ADB_WIFI=") }?.substringAfter('=')?.trim() == "1"
+        val wlanIp = lines.firstOrNull { it.startsWith("WLAN_IP=") }?.substringAfter('=')?.trim().orEmpty()
+        val adbPortsRaw = lines.firstOrNull { it.startsWith("ADB_PORTS=") }?.substringAfter('=')?.trim().orEmpty()
+        val adbPort = adbPortsRaw
+            .split(Regex("\\s+"))
+            .mapNotNull { it.substringAfterLast(':', "").toIntOrNull() }
+            .firstOrNull { it in 1024..65535 }
+        val adbWifiEndpoint = if (wlanIp.isNotBlank() && adbPort != null) "$wlanIp:$adbPort" else ""
         val fotaDisabled = lines.firstOrNull { it.startsWith("FOTA=") }?.substringAfter('=')?.trim() == "1"
-        val hceList = lines.map { it.trim() }.filter { it.contains('/') && !it.startsWith("DEF_PAY=") }
+        val hceList = lines.map { it.trim() }.filter { it.contains('/') && !it.startsWith("DEF_PAY=") && !it.startsWith("ADB_PORTS=") }
 
         val payload = JSONObject().apply {
             put("moduleActive", WatchHookActivity.isModuleActive())
@@ -76,12 +116,31 @@ object WatchHookActionExecutor {
             put("defaultPaymentComponent", defPay)
             put("walletRoleHolders", walletRole)
             put("nfcOn", nfcOn)
+            put("adbWifiEnabled", adbWifi)
+            put("adbWifiEndpoint", adbWifiEndpoint)
             put("fotaBlocked", fotaDisabled)
             put("hceServices", JSONArray(hceList))
             put("config", JSONObject(cfg.toJsonString()))
         }.toString()
-        val summary = "WatchHook ${if (WatchHookActivity.isModuleActive()) "Active" else "Installed"} · Root=${if (isRoot) "ON" else "OFF"} · Pay=${defPay.substringBefore('/').ifBlank { "none" }}"
+        val adbHint = if (adbWifiEndpoint.isNotBlank()) " · ADB=$adbWifiEndpoint" else ""
+        val summary = "WatchHook ${if (WatchHookActivity.isModuleActive()) "Active" else "Installed"} · Root=${if (isRoot) "ON" else "OFF"}$adbHint"
         return ActionResult(true, summary, payload)
+    }
+
+    private fun handleEnableAdbWifi(context: Context, args: JSONObject): ActionResult {
+        val enabled = args.optBoolean("enabled", true)
+        val persist = args.optBoolean("persist", true)
+        val v = if (enabled) 1 else 0
+        if (persist) {
+            handleSyncConfig(context, JSONObject().put("adbWifiEnabled", enabled))
+        }
+        execSu(
+            "settings put global development_settings_enabled 1 2>/dev/null || true; " +
+                "settings put global adb_enabled 1 2>/dev/null || true; " +
+                "settings put global adb_allowed_connection_time 0 2>/dev/null || true; " +
+                "settings put global adb_wifi_enabled $v; sleep 0.4",
+        )
+        return handleGetStatus(context, JSONObject().put("ensureAdbWifi", false))
     }
 
     private fun handleSyncConfig(context: Context, args: JSONObject): ActionResult {
@@ -91,6 +150,7 @@ object WatchHookActionExecutor {
             spoofLockedBootloader = args.optBoolean("spoofLockedBootloader", current.spoofLockedBootloader),
             unlockWatchShm = args.optBoolean("unlockWatchShm", current.unlockWatchShm),
             spoofManufacturerSamsung = args.optBoolean("spoofManufacturerSamsung", current.spoofManufacturerSamsung),
+            adbWifiEnabled = args.optBoolean("adbWifiEnabled", current.adbWifiEnabled),
             cscSpoofCode = if (args.has("cscSpoofCode")) args.optString("cscSpoofCode", "").trim().uppercase() else current.cscSpoofCode,
             remapPayButtonPkg = if (args.has("remapPayButtonPkg")) args.optString("remapPayButtonPkg", "").trim() else current.remapPayButtonPkg,
             defaultPaymentComponent = if (args.has("defaultPaymentComponent")) args.optString("defaultPaymentComponent", "").trim() else current.defaultPaymentComponent,
@@ -287,6 +347,8 @@ object WatchHookActionExecutor {
                 ) {
                     zygiskFromModule = true
                 }
+                val supportsVectorUi = id.contains("vector", ignoreCase = true) ||
+                    id.contains("lsposed", ignoreCase = true)
                 modulesArr.put(
                     JSONObject()
                         .put("id", id)
@@ -294,7 +356,7 @@ object WatchHookActionExecutor {
                         .put("version", parts[3].trim())
                         .put("enabled", enabled)
                         .put("pendingRemove", parts[5].trim() == "1")
-                        .put("hasWebUi", parts.getOrNull(6)?.trim() == "1"),
+                        .put("hasWebUi", parts.getOrNull(6)?.trim() == "1" || supportsVectorUi),
                 )
             }
         }
@@ -615,6 +677,353 @@ object WatchHookActionExecutor {
         )
         if (!res.ok) return ActionResult(false, "Failed updating LSPosed scope: ${res.output}", res.output)
         return handleLspStatus()
+    }
+
+    fun installLocalApk(apkPath: String): ActionResult {
+        val res = execSu("pm install -r -d -g ${shellQuote(apkPath)} 2>&1")
+        return ActionResult(
+            ok = res.ok && res.output.contains("Success", ignoreCase = true),
+            summary = if (res.ok && res.output.contains("Success", ignoreCase = true)) {
+                "Watch APK installed silently via WatchHook BT"
+            } else {
+                "Watch APK install failed: ${res.output}"
+            },
+            payload = res.output,
+        )
+    }
+
+    fun installLocalMagiskModule(context: Context, zipPath: String): ActionResult {
+        val res = execSu("magisk --install-module ${shellQuote(zipPath)} 2>&1")
+        return if (!res.ok) {
+            ActionResult(false, "Module install failed: ${res.output}", res.output)
+        } else {
+            handleMagiskStatus(context)
+        }
+    }
+
+    private fun handleStageWebUi(
+        context: Context,
+        args: JSONObject,
+        sourceNodeId: String?,
+    ): ActionResult {
+        val moduleId = args.optString("moduleId", "").trim()
+        if (!moduleId.matches(Regex("[A-Za-z0-9._-]+"))) {
+            return ActionResult(false, "Invalid module id", "")
+        }
+        val node = sourceNodeId?.takeIf { it.isNotBlank() }
+            ?: return ActionResult(false, "Missing source node for WebUI channel", "")
+        val tmpTar = File(context.cacheDir, "wb_webui_$moduleId.tar")
+        val checkRes = execSu(
+            "if [ -d \"/data/adb/modules/$moduleId/webroot\" ]; then " +
+                "tar -C \"/data/adb/modules/$moduleId/webroot\" -cf ${shellQuote(tmpTar.absolutePath)} . 2>/dev/null && " +
+                "chmod 0644 ${shellQuote(tmpTar.absolutePath)} && echo WEBUI_TAR_OK=1; " +
+                "else echo WEBUI_TAR_NONE=1; fi",
+        )
+        if (checkRes.output.contains("WEBUI_TAR_NONE=1")) {
+            tmpTar.delete()
+            return ActionResult(true, "NO_CUSTOM_WEBROOT", JSONObject().put("moduleId", moduleId).put("builtIn", true).toString())
+        }
+        if (!tmpTar.isFile || tmpTar.length() == 0L) {
+            tmpTar.delete()
+            return ActionResult(false, "Failed archiving module webroot", checkRes.output)
+        }
+        return try {
+            val channel = Tasks.await(
+                Wearable.getChannelClient(context).openChannel(node, WatchHookConfig.PATH_CH_WEBUI + moduleId),
+                10L,
+                TimeUnit.SECONDS,
+            )
+            val outStream = Tasks.await(Wearable.getChannelClient(context).getOutputStream(channel), 10L, TimeUnit.SECONDS)
+            FileInputStream(tmpTar).use { input -> outStream.use { output -> input.copyTo(output) } }
+            runCatching { Tasks.await(Wearable.getChannelClient(context).close(channel), 3L, TimeUnit.SECONDS) }
+            ActionResult(true, "Streamed WebUI for $moduleId over BT", JSONObject().put("moduleId", moduleId).toString())
+        } catch (t: Throwable) {
+            ActionResult(false, "WebUI BT stream failed: ${t.message ?: t.javaClass.simpleName}", "")
+        } finally {
+            tmpTar.delete()
+        }
+    }
+
+    private fun handleExportAppIcons(
+        context: Context,
+        args: JSONObject,
+        sourceNodeId: String?,
+    ): ActionResult {
+        val pm = context.packageManager
+        val iconsDir = File(context.cacheDir, "wb_export_icons")
+        iconsDir.mkdirs()
+        val labelsObj = JSONObject()
+        val installed = runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())
+        for (ai in installed) {
+            val pkg = ai.packageName ?: continue
+            if (!pkg.matches(Regex("[A-Za-z0-9._-]+"))) continue
+            val label = runCatching { pm.getApplicationLabel(ai).toString().trim() }.getOrDefault("")
+            if (label.isNotEmpty()) labelsObj.put(pkg, label)
+            val pngFile = File(iconsDir, "$pkg.png")
+            if (!pngFile.isFile || args.optBoolean("force", false)) {
+                runCatching {
+                    val d = pm.getApplicationIcon(ai)
+                    val bmp = drawableToScaledBitmap(d, 40)
+                    FileOutputStream(pngFile).use { fos ->
+                        bmp.compress(Bitmap.CompressFormat.PNG, 85, fos)
+                    }
+                    bmp.recycle()
+                }
+            }
+        }
+        File(iconsDir, "labels.json").writeText(labelsObj.toString(), StandardCharsets.UTF_8)
+        val tmpTar = File(context.cacheDir, "wb_icons_pack.tar")
+        val tarRes = execSu(
+            "tar -C ${shellQuote(iconsDir.absolutePath)} -cf ${shellQuote(tmpTar.absolutePath)} . 2>/dev/null && " +
+                "chmod 0644 ${shellQuote(tmpTar.absolutePath)} && cp -f ${shellQuote(tmpTar.absolutePath)} /data/local/tmp/wearbridge_icons.tar && " +
+                "chmod 0644 /data/local/tmp/wearbridge_icons.tar && echo ICONS_TAR_OK=1",
+        )
+        val streamOverBt = args.optBoolean("stream", !sourceNodeId.isNullOrBlank())
+        if (streamOverBt && !sourceNodeId.isNullOrBlank() && tmpTar.isFile && tmpTar.length() > 0L) {
+            runCatching {
+                val ch = Tasks.await(
+                    Wearable.getChannelClient(context).openChannel(sourceNodeId, WatchHookConfig.PATH_CH_ICONS),
+                    10L,
+                    TimeUnit.SECONDS,
+                )
+                val out = Tasks.await(Wearable.getChannelClient(context).getOutputStream(ch), 10L, TimeUnit.SECONDS)
+                FileInputStream(tmpTar).use { inp -> out.use { o -> inp.copyTo(o) } }
+                runCatching { Tasks.await(Wearable.getChannelClient(context).close(ch), 3L, TimeUnit.SECONDS) }
+            }
+        }
+        return ActionResult(
+            ok = tarRes.ok && tarRes.output.contains("ICONS_TAR_OK=1"),
+            summary = "Exported ${installed.size} watch app names & icons",
+            payload = JSONObject().put("count", installed.size).toString(),
+        )
+    }
+
+    private fun drawableToScaledBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+        if (drawable is BitmapDrawable && drawable.bitmap != null) {
+            val src = drawable.bitmap
+            return if (src.width == sizePx && src.height == sizePx) {
+                src.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                Bitmap.createScaledBitmap(src, sizePx, sizePx, true)
+            }
+        }
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawable.setBounds(0, 0, sizePx, sizePx)
+        drawable.draw(canvas)
+        return bmp
+    }
+
+    private fun handleToolkitCmd(context: Context, args: JSONObject): ActionResult {
+        val wire = args.optString("command", "").trim()
+        val payloadArgs = runCatching {
+            val raw = args.optString("args", "")
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }.getOrElse { JSONObject() }
+
+        return when (wire) {
+            "PACKAGE_MANAGE" -> handleToolkitPackageManage(payloadArgs)
+            "FOTA_GUARD" -> {
+                val act = payloadArgs.optString("action", "status")
+                if (act == "status") {
+                    val res = execSu("pm list packages -e com.wssyncmldm com.sec.android.soagent com.samsung.android.wearable.setupwizard.fota; echo ===DISABLED===; pm list packages -d com.wssyncmldm com.sec.android.soagent com.samsung.android.wearable.setupwizard.fota")
+                    ActionResult(res.ok, "FOTA Guard status", res.output)
+                } else {
+                    handleToggleFota(JSONObject().put("block", act != "restore"))
+                }
+            }
+            "NATIVE_APPS" -> {
+                val act = payloadArgs.optString("action", "status")
+                val pkg = payloadArgs.optString("pkg", "")
+                val targets = listOf(
+                    "com.samsung.android.watch.cameracontroller",
+                    "com.samsung.android.watch.watchface.portrait",
+                    "com.samsung.android.app.sreminder",
+                )
+                val cmd = when {
+                    act == "status" -> targets.joinToString("; ") { p -> "echo \"$p=\$(pm list packages -e $p | wc -l)\"" }
+                    act == "enable_all" -> targets.joinToString("; ") { p -> "pm enable $p 2>&1 || true" }
+                    act == "enable" && pkg.matches(Regex("[A-Za-z0-9._]+")) -> "pm enable $pkg 2>&1"
+                    else -> "echo UNKNOWN_ACTION"
+                }
+                val res = execSu(cmd)
+                ActionResult(res.ok, "Native apps updated", res.output)
+            }
+            "SHM_TOOLKIT", "UNLOCK_SLEEP_APNEA" -> handleToolkitShm(wire, payloadArgs)
+            "SHEALTH_LABS" -> handleToolkitSHealthLabs(payloadArgs)
+            "POWER_OPTIMIZE" -> handleToolkitPowerOptimize(payloadArgs)
+            "MODE_CONTROL" -> handleToolkitModeControl(payloadArgs)
+            "SYSTEM_TWEAKS" -> handleToolkitSystemTweaks(context, payloadArgs)
+            "DIAGNOSTICS" -> handleToolkitDiagnostics(payloadArgs)
+            "CSC_SPOOF" -> handleToolkitCscSpoof(context, payloadArgs)
+            else -> ActionResult(false, "Unsupported WatchHook toolkit command: $wire", "")
+        }
+    }
+
+    private fun handleToolkitPackageManage(args: JSONObject): ActionResult {
+        val action = args.optString("action", "list")
+        val pkg = args.optString("pkg", "").trim()
+        val protectedPkgs = setOf(
+            "android", "com.android.systemui", "com.samsung.android.wearable.sysui",
+            "com.google.android.gms", "com.google.android.wearable.app", "cn.com.nameidi.wearbridge",
+        )
+        val cmd = when (action) {
+            "list" -> "echo ===ENABLED===; pm list packages -e --user 0 | sort; echo ===DISABLED===; pm list packages -d | sort"
+            "debloat_safe" -> listOf(
+                "com.sec.android.diagmonagent", "com.samsung.android.dqagent",
+                "com.samsung.android.bixby.agent", "com.samsung.android.bixby.wakeup",
+                "com.google.android.adservices.api",
+            ).joinToString("; ") { p -> "pm path $p >/dev/null 2>&1 && pm disable-user --user 0 $p 2>&1 || true" }
+            "restore_safe" -> listOf(
+                "com.sec.android.diagmonagent", "com.samsung.android.dqagent",
+                "com.samsung.android.bixby.agent", "com.samsung.android.bixby.wakeup",
+                "com.google.android.adservices.api",
+            ).joinToString("; ") { p -> "pm path $p >/dev/null 2>&1 && pm enable $p 2>&1 || true" }
+            "disable", "enable", "uninstall" -> {
+                if (!pkg.matches(Regex("[A-Za-z0-9._]+"))) return ActionResult(false, "Invalid package: $pkg", "")
+                if (action != "enable" && pkg in protectedPkgs) {
+                    return ActionResult(false, "Refused: $pkg is a core watch package", "")
+                }
+                when (action) {
+                    "enable" -> "pm enable $pkg 2>&1"
+                    "disable" -> "pm disable-user --user 0 $pkg 2>&1"
+                    else -> "if ! pm path $pkg >/dev/null 2>&1; then echo 'Not installed on watch: $pkg'; exit 1; fi; " +
+                        "(pm uninstall -k --user 0 $pkg 2>&1 || pm uninstall $pkg 2>&1)"
+                }
+            }
+            else -> return ActionResult(false, "Unknown package action: $action", "")
+        }
+        val res = execSu(cmd)
+        val failed = !res.ok || res.output.contains("Failure", ignoreCase = true) || res.output.contains("DELETE_FAILED", ignoreCase = true)
+        val summary = when {
+            action == "uninstall" && !failed -> "Uninstalled $pkg for user 0"
+            action == "disable" && !failed -> "Froze $pkg"
+            action == "enable" && !failed -> "Enabled $pkg"
+            failed -> res.output.lines().firstOrNull { it.isNotBlank() } ?: "Package action failed"
+            else -> "Package action '$action' completed"
+        }
+        return ActionResult(!failed, summary, res.output)
+    }
+
+    private fun handleToolkitShm(wire: String, args: JSONObject): ActionResult {
+        val action = if (wire == "UNLOCK_SLEEP_APNEA") "unlock_apnea" else args.optString("action", "status")
+        val shmPkg = "com.samsung.android.shealthmonitor"
+        val prefsPath = "/data/user/0/$shmPkg/shared_prefs/${shmPkg}_preferences.xml"
+        val cmd = when (action) {
+            "status" -> "echo PKG=\$(pm path $shmPkg 2>/dev/null); echo ===SHM_PREFS===; cat $prefsPath 2>/dev/null | head -n 40 || echo NO_PREFS; " +
+                "echo ===HP_DEV===; settings get global health_platform_developer_mode"
+            "unlock_all", "unlock_apnea" ->
+                "dumpsys deviceidle whitelist +$shmPkg 2>/dev/null || true; " +
+                    "pm grant $shmPkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
+                    "pm grant $shmPkg android.permission.BODY_SENSORS_BACKGROUND 2>/dev/null || true; " +
+                    "settings put global health_platform_developer_mode 1 2>/dev/null || true; " +
+                    "settings put secure health_platform_developer_mode 1 2>/dev/null || true; " +
+                    "settings put global wear_health_platform_dev_mode 1 2>/dev/null || true; " +
+                    "am force-stop $shmPkg 2>/dev/null || true; " +
+                    "echo SHM_UNLOCKED=1"
+            else ->
+                "pm grant $shmPkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
+                    "am force-stop $shmPkg 2>/dev/null || true; echo SHM_ACTION=$action"
+        }
+        val res = execSu(cmd)
+        return ActionResult(res.ok, "WatchHook SHM ($action) executed", res.output)
+    }
+
+    private fun handleToolkitSHealthLabs(args: JSONObject): ActionResult {
+        val action = args.optString("action", "status")
+        val pkg = "com.samsung.android.wear.shealth"
+        val cmd = when (action) {
+            "status" -> "echo SHEALTH=\$(pm path $pkg 2>/dev/null); ls /data/user/0/$pkg/shared_prefs/ 2>/dev/null || echo NO_PREFS"
+            else -> "settings put global wear_health_platform_dev_mode 1 2>/dev/null || true; " +
+                "pm grant $pkg android.permission.BODY_SENSORS 2>/dev/null || true; " +
+                "pm grant $pkg android.permission.ACTIVITY_RECOGNITION 2>/dev/null || true; " +
+                "am force-stop $pkg 2>/dev/null || true; echo SHEALTH_LABS_APPLIED=1"
+        }
+        val res = execSu(cmd)
+        return ActionResult(res.ok, "Samsung Health Labs ($action) applied", res.output)
+    }
+
+    private fun handleToolkitPowerOptimize(args: JSONObject): ActionResult {
+        val action = args.optString("action", "audit")
+        val cmd = when (action) {
+            "audit" -> "dumpsys battery 2>/dev/null | head -n 25; echo ===DISABLED===; pm list packages -d | wc -l; echo ===FREEZER===; settings get global cached_apps_freezer"
+            "apply_safe", "tune_doze" ->
+                "settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0; " +
+                    "settings put global cached_apps_freezer enabled; echo SAFE_SAVER_APPLIED=1"
+            "apply_deep" ->
+                "settings put global wifi_scan_always_enabled 0; settings put global ble_scan_always_enabled 0; " +
+                    "settings put global cached_apps_freezer enabled; " +
+                    "settings put global device_idle_constants inactive_to=300000,light_after_inactive_to=60000,min_deep_maintenance_time=3600000; echo DEEP_SAVER_APPLIED=1"
+            "restore_all" ->
+                "settings delete global device_idle_constants 2>/dev/null || true; " +
+                    "settings put global wifi_scan_always_enabled 1; settings put global ble_scan_always_enabled 1; echo POWER_RESTORED=1"
+            else -> "echo POWER_OP=$action"
+        }
+        val res = execSu(cmd)
+        return ActionResult(res.ok, "Power action ($action) completed", res.output)
+    }
+
+    private fun handleToolkitModeControl(args: JSONObject): ActionResult {
+        val action = args.optString("action", "status")
+        val value = args.optString("value", "")
+        val on = value == "on" || value == "priority"
+        val v = if (on) 1 else 0
+        val cmd = when (action) {
+            "status" -> "echo ZEN=\$(settings get global zen_mode); echo THEATER=\$(settings get global theater_mode_on); echo BEDTIME=\$(settings get global bedtime_mode_on); echo POWER_SAVE=\$(settings get global low_power)"
+            "bedtime" -> "settings put global bedtime_mode_on $v; echo BEDTIME=$v"
+            "theater" -> "settings put global theater_mode_on $v; echo THEATER=$v"
+            "dnd" -> "cmd notification set_dnd ${if (on) "priority" else "off"}; echo DND=$on"
+            "battery_saver" -> "settings put global low_power $v; echo LOW_POWER=$v"
+            "water_lock" -> "settings put system clockwork_water_lock_state $v 2>/dev/null || true; echo WATER_LOCK=$v"
+            "airplane" -> "cmd connectivity airplane-mode ${if (on) "enable" else "disable"} 2>/dev/null || settings put global airplane_mode_on $v"
+            else -> return ActionResult(false, "Unknown mode action: $action", "")
+        }
+        val res = execSu(cmd)
+        return ActionResult(res.ok, "Mode $action=$value applied", res.output)
+    }
+
+    private fun handleToolkitSystemTweaks(context: Context, args: JSONObject): ActionResult {
+        return when (args.optString("action", "status")) {
+            "status" -> {
+                val res = execSu("echo ANIM=\$(settings get global animator_duration_scale); echo TIMEOUT=\$(settings get system screen_off_timeout); echo ADB_WIFI=\$(settings get global adb_wifi_enabled); wm density")
+                ActionResult(res.ok, "Watch system tweaks status", res.output)
+            }
+            "anim" -> handleSetTweaks(JSONObject().put("animScale", args.optString("scale", "0.5").toDoubleOrNull() ?: 0.5))
+            "timeout" -> handleSetTweaks(JSONObject().put("screenTimeoutMs", args.optLong("ms", 30_000L)))
+            "adb" -> handleEnableAdbWifi(context, JSONObject().put("enabled", args.optBoolean("enabled", true)))
+            "density" -> handleSetTweaks(JSONObject().put("density", args.optString("dpi", "0").toIntOrNull() ?: 0))
+            else -> {
+                val res = execSu("echo TWEAK=${args.optString("action")}")
+                ActionResult(res.ok, "System tweak applied", res.output)
+            }
+        }
+    }
+
+    private fun handleToolkitDiagnostics(args: JSONObject): ActionResult {
+        val action = args.optString("action", "snapshot")
+        val cmd = when (action) {
+            "snapshot" -> "echo MODEL=\$(getprop ro.product.model); echo BUILD=\$(getprop ro.build.display.id); echo CSC=\$(getprop ro.csc.sales_code); uptime; free -m"
+            "logcat" -> "logcat -d -t ${args.optInt("lines", 150).coerceIn(20, 400)}"
+            "prefs_list" -> "ls -la /data/user/0/${args.optString("pkg", "com.samsung.android.wear.shealth").filter { it.isLetterOrDigit() || it == '.' }}/shared_prefs/ 2>/dev/null || echo NO_PREFS"
+            else -> "echo DIAG=$action"
+        }
+        val res = execSu(cmd)
+        return ActionResult(res.ok, "Diagnostics ($action) captured", res.output)
+    }
+
+    private fun handleToolkitCscSpoof(context: Context, args: JSONObject): ActionResult {
+        val act = args.optString("action", "status")
+        return when (act) {
+            "status" -> {
+                val res = execSu("echo SALES=\$(getprop ro.csc.sales_code); echo ISO=\$(getprop ro.csc.countryiso_code)")
+                ActionResult(res.ok, "CSC status read", res.output)
+            }
+            "restore" -> handleSyncConfig(context, JSONObject().put("cscSpoofCode", "").put("restartTargets", true))
+            else -> handleSyncConfig(
+                context,
+                JSONObject().put("cscSpoofCode", args.optString("salesCode", "XAA")).put("restartTargets", true),
+            )
+        }
     }
 
     private data class SuOutput(val ok: Boolean, val output: String)

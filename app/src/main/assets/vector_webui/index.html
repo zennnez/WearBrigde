@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0" />
+<title>Vector / LSPosed WebUI</title>
+<style>
+  :root { --bg: #0f1115; --card: #181c23; --well: #222834; --fg: #f1f5f9; --muted: #94a3b8; --accent: #3b82f6; --ok: #22c55e; --warn: #f59e0b; --border: #2b3342; }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; padding: 12px; background: var(--bg); color: var(--fg); font-size: 13px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .title { font-weight: 600; font-size: 14px; }
+  .sub { color: var(--muted); font-size: 11px; margin-top: 2px; word-break: break-all; }
+  .btn { background: var(--well); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.ok { background: #14532d; border-color: var(--ok); color: #bbf7d0; }
+  input { width: 100%; background: var(--well); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-size: 12px; outline: none; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--well); border: 1px solid var(--border); border-radius: 99px; padding: 4px 9px; font-size: 11px; margin: 3px 4px 0 0; cursor: pointer; }
+  .chip.on { background: #1e3a8a; border-color: var(--accent); color: #dbeafe; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="title" id="fwTitle">Vector / LSPosed</div>
+        <div class="sub" id="fwStatus">Querying /data/adb/lspd/cli...</div>
+      </div>
+      <button class="btn primary" onclick="refreshAll()">Refresh</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="title">Modules</div>
+    <div id="modulesBox" class="sub" style="margin-top:8px;">Loading...</div>
+  </div>
+
+  <div class="card" id="scopeCard" style="display:none;">
+    <div class="row">
+      <div>
+        <div class="title" id="scopeTitle">Scope</div>
+        <div class="sub">Tap to add/remove target packages (user 0)</div>
+      </div>
+    </div>
+    <div style="margin:8px 0;">
+      <input id="pkgSearch" placeholder="Filter or type package name..." oninput="renderScope()" />
+    </div>
+    <div id="addCustomRow" style="margin-bottom:8px;"></div>
+    <div id="scopeList" style="max-height:220px;overflow-y:auto;"></div>
+  </div>
+
+<script>
+let cbSeq = 0;
+function kexec(cmd) {
+  return new Promise((resolve) => {
+    if (typeof ksu === 'undefined') {
+      resolve({ errno: 1, stdout: '', stderr: 'No ksu bridge' });
+      return;
+    }
+    const name = 'vui_cb_' + Date.now() + '_' + (cbSeq++);
+    window[name] = (errno, stdout, stderr) => {
+      delete window[name];
+      resolve({ errno, stdout: stdout || '', stderr: stderr || '' });
+    };
+    ksu.exec(cmd, '{}', name);
+  });
+}
+
+let state = { mods: [], scopes: {}, packages: [], selectedMod: '' };
+
+async function refreshAll() {
+  document.getElementById('fwStatus').textContent = 'Querying watch Vector CLI...';
+  const r = await kexec(
+    "echo '===STATUS==='; /data/adb/lspd/cli --json status 2>/dev/null; " +
+    "echo '===MODS==='; /data/adb/lspd/cli --json modules ls 2>/dev/null; " +
+    "echo '===PKGS==='; pm list packages 2>/dev/null | cut -d: -f2 | sort"
+  );
+  const txt = r.stdout || '';
+  const stRaw = (txt.split('===STATUS===')[1] || '').split('===MODS===')[0].trim();
+  const modsRaw = (txt.split('===MODS===')[1] || '').split('===PKGS===')[0].trim();
+  const pkgsRaw = (txt.split('===PKGS===')[1] || '').trim();
+
+  try {
+    const st = JSON.parse(stRaw).data || {};
+    document.getElementById('fwTitle').textContent =
+      `Vector ${st['Framework Version'] || '?'} (API ${st['API Version'] || '?'})`;
+    document.getElementById('fwStatus').textContent =
+      `Version Code ${st['Version Code'] || '-'} · Enabled Modules: ${st['Enabled Modules'] ?? '-'}`;
+  } catch (e) {
+    document.getElementById('fwStatus').textContent = 'CLI unavailable or Vector inactive';
+  }
+
+  state.mods = [];
+  try {
+    const arr = JSON.parse(modsRaw).data || [];
+    state.mods = arr.map(m => ({
+      pkg: m.PACKAGE || m.APP_PACKAGE || '',
+      uid: m.UID || 0,
+      enabled: String(m.STATUS || '').toLowerCase() === 'enabled'
+    })).filter(m => m.pkg);
+  } catch (e) {}
+
+  state.packages = pkgsRaw.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!state.selectedMod && state.mods.length) state.selectedMod = state.mods[0].pkg;
+
+  for (const m of state.mods) {
+    const sr = await kexec(`/data/adb/lspd/cli --json scope ls '${m.pkg}' 2>/dev/null`);
+    try {
+      const sArr = JSON.parse(sr.stdout).data || [];
+      state.scopes[m.pkg] = sArr.map(x => (typeof x === 'string' ? x : (x.APP_PACKAGE || x.PACKAGE || ''))).filter(Boolean);
+    } catch (e) { state.scopes[m.pkg] = []; }
+  }
+  renderModules();
+  renderScope();
+}
+
+async function toggleModule(pkg, enable) {
+  await kexec(`/data/adb/lspd/cli modules ${enable ? 'enable' : 'disable'} '${pkg}'`);
+  await refreshAll();
+}
+
+async function toggleScope(modPkg, targetPkg, add) {
+  await kexec(`/data/adb/lspd/cli scope ${add ? 'add' : 'rm'} '${modPkg}' '${targetPkg}/0'`);
+  await refreshAll();
+}
+
+function renderModules() {
+  const box = document.getElementById('modulesBox');
+  if (!state.mods.length) {
+    box.textContent = 'No LSPosed modules found on watch.';
+    return;
+  }
+  box.innerHTML = state.mods.map(m => {
+    const count = (state.scopes[m.pkg] || []).length;
+    const sel = m.pkg === state.selectedMod ? 'border-color: var(--accent);' : '';
+    return `<div class="card" style="margin:6px 0;${sel}">
+      <div class="row">
+        <div onclick="state.selectedMod='${m.pkg}';renderModules();renderScope();" style="flex:1;cursor:pointer;">
+          <div class="title">${m.pkg}</div>
+          <div class="sub">UID ${m.uid} · ${count} scoped apps</div>
+        </div>
+        <button class="btn ${m.enabled ? 'ok' : ''}" onclick="toggleModule('${m.pkg}', ${!m.enabled})">
+          ${m.enabled ? 'Enabled' : 'Disabled'}
+        </button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderScope() {
+  const card = document.getElementById('scopeCard');
+  if (!state.selectedMod) { card.style.display = 'none'; return; }
+  card.style.display = 'block';
+  document.getElementById('scopeTitle').textContent = `Scope: ${state.selectedMod}`;
+  const q = (document.getElementById('pkgSearch').value || '').trim().toLowerCase();
+  const active = new Set(state.scopes[state.selectedMod] || []);
+
+  const addRow = document.getElementById('addCustomRow');
+  if (q && q.includes('.') && !active.has(q)) {
+    addRow.innerHTML = `<button class="btn primary" onclick="toggleScope('${state.selectedMod}','${q}',true)">Add ${q}</button>`;
+  } else {
+    addRow.innerHTML = '';
+  }
+
+  const list = [...new Set([...active, ...state.packages])]
+    .filter(p => !q || p.toLowerCase().includes(q))
+    .sort((a, b) => (active.has(b) - active.has(a)) || a.localeCompare(b));
+
+  document.getElementById('scopeList').innerHTML = list.slice(0, 120).map(p => {
+    const on = active.has(p);
+    return `<span class="chip ${on ? 'on' : ''}" onclick="toggleScope('${state.selectedMod}','${p}',${!on})">${on ? '✓ ' : ''}${p}</span>`;
+  }).join('');
+}
+
+refreshAll();
+</script>
+</body>
+</html>

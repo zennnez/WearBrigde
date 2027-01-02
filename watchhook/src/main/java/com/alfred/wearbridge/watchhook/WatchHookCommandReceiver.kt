@@ -4,16 +4,31 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** Allows ADB/root shell scripts to trigger [WatchHookActionExecutor] directly. */
+/** Allows ADB/root shell scripts and boot events to trigger [WatchHookActionExecutor] directly. */
 class WatchHookCommandReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != WatchHookConfig.ACTION_COMMAND) return
-        val cmd = intent.getStringExtra("cmd") ?: return
-        val args = intent.getStringExtra("args").orEmpty()
+        val action = intent?.action ?: return
         val pending = goAsync()
         Thread({
             try {
-                WatchHookActionExecutor.execute(context.applicationContext, cmd, args)
+                val appCtx = context.applicationContext
+                when (action) {
+                    Intent.ACTION_BOOT_COMPLETED,
+                    Intent.ACTION_MY_PACKAGE_REPLACED,
+                    -> {
+                        val cfg = WatchHookConfig.loadLocal(appCtx)
+                        if (cfg.adbWifiEnabled) {
+                            WatchHookActionExecutor.execute(appCtx, "ENABLE_ADB_WIFI", "{\"enabled\":true}")
+                        }
+                        WatchHookActionExecutor.execute(appCtx, "SYNC_CONFIG", "{}")
+                    }
+
+                    WatchHookConfig.ACTION_COMMAND -> {
+                        val cmd = intent.getStringExtra("cmd") ?: return@Thread
+                        val args = intent.getStringExtra("args").orEmpty()
+                        WatchHookActionExecutor.execute(appCtx, cmd, args)
+                    }
+                }
             } finally {
                 pending.finish()
             }

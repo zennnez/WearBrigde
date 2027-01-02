@@ -38,6 +38,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <action android:name="com.google.android.gms.wearable.CHANNEL_OPENED" />
                 <data
                     android:scheme="wear"
                     android:host="*"
@@ -50,6 +51,8 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="cn.com.nameidi.wearbridge.watchhook.ACTION_COMMAND" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>

@@ -269,7 +269,8 @@ fun SpayUnlockSection(
     val spayAlertPill = spayCompat?.takeIf { it.installed && it.autoDisabledCount > 0 }?.let {
         compatStatePillColors(it)
     }
-    val watchConnected = state.watchPlugin.connected || state.watchAdb.connected
+    val watchConnected = state.watchPlugin.connected || state.watchAdb.connected ||
+        state.watchHook.moduleInstalled || state.watchTelemetry.connectionType.isConnected
 
     Column(modifier = modifier.fillMaxWidth()) {
         SectionHeader(

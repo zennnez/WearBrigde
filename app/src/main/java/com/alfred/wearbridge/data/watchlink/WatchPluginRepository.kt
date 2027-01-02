@@ -366,6 +366,31 @@ class WatchPluginRepository(
         }
     }
 
+    /** Publishes an execution result routed through WatchHook BT or Wireless ADB into the unified terminal sheet. */
+    fun publishExternalResult(
+        command: WatchPluginCommand?,
+        ok: Boolean,
+        summary: String,
+        text: String,
+    ) {
+        dispatcher.post {
+            _state.update { cur ->
+                cur.copy(
+                    executing = false,
+                    statusText = summary.ifBlank { cur.statusText },
+                    lastResult = WatchPluginResult(
+                        command = command,
+                        ok = ok,
+                        title = command?.title ?: "Watch Command",
+                        summary = summary,
+                        text = text.ifBlank { summary },
+                        receivedAtMs = nowMs(),
+                    ),
+                )
+            }
+        }
+    }
+
     private fun withVerifiedLocalIntegrity(action: () -> Unit) {
         dispatcher.post {
             when (val existing = localIntegrity) {

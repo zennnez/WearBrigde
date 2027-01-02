@@ -75,10 +75,12 @@ fun CompanionToolsSection(
     val rootHint = if (rootOk) null else "Requires Root"
     val adb = state.watchAdb
     val canWatchLink = state.watchPlugin.connected && !state.watchPlugin.executing && !state.watchPlugin.silentApkUploading
-    val canWatchAutomation = canWatchLink || (adb.connected && !adb.busy)
     val adbReady = adb.connected && !adb.busy
+    val watchHookReady = (state.watchHook.moduleInstalled || state.watchTelemetry.connectionType.isConnected) &&
+        !state.watchHook.busy
+    val canWatchAutomation = canWatchLink || adbReady || watchHookReady
     val adbHint = if (adbReady) null else "Connect Watch Wireless ADB first"
-    val watchCommandReady = adbReady || (state.watchHook.moduleInstalled && !state.watchHook.busy && !adb.busy)
+    val watchCommandReady = adbReady || (watchHookReady && !adb.busy)
     val watchCmdHint = if (watchCommandReady) null else "Connect Watch ADB or WatchHook BT first"
 
     var showExportDirDialog by remember { mutableStateOf(false) }
@@ -496,25 +498,21 @@ fun CompanionToolsSection(
 
     DebloatPresetsDialog(
         show = showDebloatPresetsDialog,
-        canSendWatchLink = canWatchLink,
+        canSendWatchLink = canWatchLink || watchHookReady,
         adbConnected = adbReady,
+        installedPackages = adb.installedWatchPackages,
+        onRefreshInstalled = { onAction(AppUiAction.RefreshWatchInstalledPackages) },
         onDismiss = { showDebloatPresetsDialog = false },
-        onRunPackageAction = { action, pkg, preferAdb ->
-            showDebloatPresetsDialog = false
-            if (preferAdb) {
-                val cmd = if (action == "enable") "pm enable $pkg" else "pm disable-user --user 0 $pkg"
-                onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = false))
-            } else {
-                val args = buildString(96) {
-                    append('{')
-                    PureJson.appendKey(this, "action", first = true)
-                    PureJson.appendString(this, action)
-                    PureJson.appendKey(this, "pkg", first = false)
-                    PureJson.appendString(this, pkg)
-                    append('}')
-                }
-                onAction(AppUiAction.RunWatchPluginCommand(WatchPluginCommand.PACKAGE_MANAGE, args))
+        onRunPackageAction = { action, pkg, _ ->
+            val args = buildString(96) {
+                append('{')
+                PureJson.appendKey(this, "action", first = true)
+                PureJson.appendString(this, action)
+                PureJson.appendKey(this, "pkg", first = false)
+                PureJson.appendString(this, pkg)
+                append('}')
             }
+            onAction(AppUiAction.RunWatchPluginCommand(WatchPluginCommand.PACKAGE_MANAGE, args))
         },
         onRunBatchPreset = { presetId, restore, preferAdb ->
             showDebloatPresetsDialog = false

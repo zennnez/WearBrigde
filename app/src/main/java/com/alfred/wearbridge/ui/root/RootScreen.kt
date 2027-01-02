@@ -1,7 +1,9 @@
 package com.alfred.wearbridge.ui.root
 
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,21 +21,29 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import com.alfred.wearbridge.WearBridgeApp
 import com.alfred.wearbridge.core.contract.PackageNames
 import com.alfred.wearbridge.presentation.AppUiAction
@@ -297,9 +307,6 @@ fun RootScreen(
             }
         } else {
             item(key = "watch_magisk_manager") {
-                val installedIds = remember(adb.magiskModules) {
-                    adb.magiskModules.map { it.id.lowercase() }.toSet()
-                }
                 val filteredApps = remember(adb.watchSuApps, suAppFilter, showSystemSuApps) {
                     val q = suAppFilter.trim().lowercase()
                     adb.watchSuApps.filter { app ->
@@ -393,20 +400,8 @@ fun RootScreen(
                                     onClick = { onAction(AppUiAction.SetWatchMagiskSetting("denylist", !adb.denylistEnabled)) },
                                 )
                                 ActionChip(
-                                    text = if (installedIds.any { it.contains("zygisk") }) "Reinstall ReZygisk" else "Install ReZygisk",
-                                    prominent = installedIds.none { it.contains("zygisk") },
-                                    enabled = magiskReady,
-                                    onClick = { onAction(AppUiAction.InstallWatchCatalogModule("rezygisk")) },
-                                )
-                                ActionChip(
-                                    text = if (installedIds.any { it.contains("lsposed") || it.contains("vector") }) "Reinstall LSPosed" else "Install LSPosed",
-                                    prominent = installedIds.none { it.contains("lsposed") || it.contains("vector") },
-                                    enabled = magiskReady,
-                                    onClick = { onAction(AppUiAction.InstallWatchCatalogModule("vector_lsposed")) },
-                                )
-                                ActionChip(
                                     text = "Install Module (.zip)",
-                                    enabled = adbReady,
+                                    enabled = magiskReady,
                                     onClick = {
                                         magiskModulePicker.launch(
                                             arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
@@ -417,6 +412,11 @@ fun RootScreen(
                                     text = "Refresh Magisk",
                                     enabled = magiskReady,
                                     onClick = { onAction(AppUiAction.RefreshWatchMagiskState) },
+                                )
+                                ActionChip(
+                                    text = "Sync Icons & Names",
+                                    enabled = magiskReady,
+                                    onClick = { onAction(AppUiAction.SyncWatchAppIcons) },
                                 )
                             }
 
@@ -463,7 +463,7 @@ fun RootScreen(
                                                 ActionChip(
                                                     text = "WebUI",
                                                     prominent = true,
-                                                    enabled = adbReady,
+                                                    enabled = magiskReady,
                                                     onClick = { onAction(AppUiAction.OpenWatchMagiskWebUi(mod.id)) },
                                                 )
                                             }
@@ -541,8 +541,14 @@ fun RootScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
+                                                val displayName = app.appName.ifBlank { formatPackageLabel(app.packageName) }
+                                                WatchAppIconBadge(
+                                                    packageName = app.packageName,
+                                                    displayName = displayName,
+                                                    iconsDir = adb.watchIconsDir,
+                                                    iconsVersion = adb.iconsVersion,
+                                                )
                                                 Column(modifier = Modifier.weight(1f)) {
-                                                    val displayName = app.appName.ifBlank { formatPackageLabel(app.packageName) }
                                                     Text(
                                                         text = displayName,
                                                         style = type.body,
@@ -564,218 +570,6 @@ fun RootScreen(
                                                     containerColor = if (app.granted) colors.successContainer else colors.cardElevated,
                                                     dotColor = if (app.granted) colors.success else colors.inkTertiary,
                                                 )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "watch_lsposed_manager") {
-                var selectedScopeMod by remember { mutableStateOf("") }
-                var scopeTargetInput by remember { mutableStateOf("") }
-                Column {
-                    SectionHeader(
-                        title = "Watch LSPosed Manager",
-                        subtitle = if (adb.lspInstalled) {
-                            "LSPosed ${adb.lspVersion.ifBlank { "Active" }} · ${adb.lspModules.size} modules (managed from phone)"
-                        } else {
-                            "Install LSPosed in Watch Magisk Manager above or tap Refresh"
-                        },
-                    )
-                    Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
-                    SurfaceCard {
-                        Column(
-                            modifier = Modifier.padding(WearBridgeTokens.CardPadding),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ActionChip(
-                                    text = "Refresh LSPosed",
-                                    prominent = true,
-                                    enabled = magiskReady,
-                                    onClick = { onAction(AppUiAction.RefreshWatchLspState) },
-                                )
-                                ActionChip(
-                                    text = "Open on Watch",
-                                    enabled = watchCommandReady,
-                                    onClick = { onAction(AppUiAction.OpenWatchLsposedManager) },
-                                )
-                            }
-
-                            if (adb.lspModules.isEmpty()) {
-                                Text(
-                                    text = if (adb.lspInstalled) {
-                                        "No LSPosed modules found (or tap Refresh LSPosed)"
-                                    } else {
-                                        "LSPosed not detected yet — install ReZygisk + LSPosed in Watch Magisk Manager above"
-                                    },
-                                    style = type.monoMeta,
-                                    color = colors.inkTertiary,
-                                )
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    adb.lspModules.forEach { mod ->
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = mod.packageName,
-                                                        style = type.body,
-                                                        color = colors.inkPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    Text(
-                                                        text = "${if (mod.enabled) "Enabled" else "Disabled"} · ${mod.scopes.size} scope(s)",
-                                                        style = type.monoMeta,
-                                                        color = colors.inkSecondary,
-                                                    )
-                                                }
-                                                ActionChip(
-                                                    text = if (mod.enabled) "Disable" else "Enable",
-                                                    enabled = magiskReady,
-                                                    onClick = {
-                                                        onAction(
-                                                            AppUiAction.SetWatchLspModuleEnabled(
-                                                                mod.packageName,
-                                                                !mod.enabled,
-                                                            ),
-                                                        )
-                                                    },
-                                                )
-                                                ActionChip(
-                                                    text = if (selectedScopeMod == mod.packageName) "Done" else "Scope",
-                                                    accentColor = if (selectedScopeMod == mod.packageName) colors.primary else colors.inkSecondary,
-                                                    enabled = magiskReady,
-                                                    onClick = {
-                                                        selectedScopeMod = if (selectedScopeMod == mod.packageName) "" else mod.packageName
-                                                    },
-                                                )
-                                            }
-                                            if (mod.scopes.isNotEmpty()) {
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    mod.scopes.forEach { targetPkg ->
-                                                        ActionChip(
-                                                            text = "${targetPkg.substringAfterLast('.')} ×",
-                                                            accentColor = colors.inkSecondary,
-                                                            enabled = magiskReady,
-                                                            onClick = {
-                                                                onAction(
-                                                                    AppUiAction.SetWatchLspScope(
-                                                                        mod.packageName,
-                                                                        targetPkg,
-                                                                        add = false,
-                                                                    ),
-                                                                )
-                                                            },
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (selectedScopeMod.isNotEmpty()) {
-                                val currentScopes = adb.lspModules
-                                    .firstOrNull { it.packageName == selectedScopeMod }
-                                    ?.scopes
-                                    ?.toSet()
-                                    .orEmpty()
-                                val scopeQuery = scopeTargetInput.trim().lowercase()
-                                val scopeCandidates = remember(adb.watchSuApps, scopeQuery, currentScopes) {
-                                    adb.watchSuApps.filter { app ->
-                                        scopeQuery.isEmpty() || app.packageName.lowercase().contains(scopeQuery)
-                                    }.sortedByDescending { it.packageName in currentScopes }
-                                }
-                                CardDivider()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    RootMonoInputField(
-                                        value = scopeTargetInput,
-                                        onValueChange = { scopeTargetInput = it },
-                                        placeholder = "Search or enter scope pkg for ${selectedScopeMod.substringAfterLast('.')}",
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    ActionChip(
-                                        text = "Add Scope",
-                                        prominent = true,
-                                        enabled = magiskReady && scopeTargetInput.trim().isNotEmpty(),
-                                        onClick = {
-                                            onAction(
-                                                AppUiAction.SetWatchLspScope(
-                                                    selectedScopeMod,
-                                                    scopeTargetInput.trim(),
-                                                    add = true,
-                                                ),
-                                            )
-                                            scopeTargetInput = ""
-                                        },
-                                    )
-                                }
-                                if (scopeCandidates.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 220.dp)
-                                            .clip(WearBridgeTokens.WellShape)
-                                            .background(colors.well)
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            scopeCandidates.forEach { app ->
-                                                val inScope = app.packageName in currentScopes
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(WearBridgeTokens.ChipShape)
-                                                        .clickable(enabled = magiskReady) {
-                                                            onAction(
-                                                                AppUiAction.SetWatchLspScope(
-                                                                    selectedScopeMod,
-                                                                    app.packageName,
-                                                                    add = !inScope,
-                                                                ),
-                                                            )
-                                                        }
-                                                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    Text(
-                                                        text = app.packageName,
-                                                        style = type.monoMeta,
-                                                        color = colors.inkPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    StatusPill(
-                                                        text = if (inScope) "IN SCOPE" else "ADD",
-                                                        contentColor = if (inScope) colors.primary else colors.inkSecondary,
-                                                        containerColor = if (inScope) colors.primaryContainer else colors.cardElevated,
-                                                        dotColor = if (inScope) colors.primary else colors.inkTertiary,
-                                                    )
-                                                }
                                             }
                                         }
                                     }
@@ -855,11 +649,62 @@ fun RootScreen(
     MagiskWebUiDialog(
         moduleId = adb.webUiModuleId,
         webRootDir = adb.webUiLocalDir,
+        knownPackageNames = adb.watchSuApps.map { it.packageName },
         onExecWatchShell = { cmd ->
-            WearBridgeApp.from(appCtx).watchAdbRepository.execWatchShellForWebUi(cmd)
+            val container = WearBridgeApp.from(appCtx)
+            if (container.watchAdbRepository.state.value.connected) {
+                container.watchAdbRepository.execWatchShellForWebUi(cmd)
+            } else {
+                container.watchHookBridgeRepository.execShellAndWait(cmd)
+            }
         },
         onDismiss = { onAction(AppUiAction.DismissWatchMagiskWebUi) },
     )
+}
+
+@Composable
+private fun WatchAppIconBadge(
+    packageName: String,
+    displayName: String,
+    iconsDir: String,
+    iconsVersion: Int,
+) {
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    val context = LocalContext.current
+    val resolvedDir = remember(iconsDir) {
+        iconsDir.ifBlank { File(context.cacheDir, "watch_app_icons").absolutePath }
+    }
+    val iconBitmap by produceState<ImageBitmap?>(initialValue = null, packageName, resolvedDir, iconsVersion) {
+        value = withContext(Dispatchers.IO) {
+            val file = File(resolvedDir, "$packageName.png")
+            if (!file.isFile) return@withContext null
+            runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    if (iconBitmap != null) {
+        Image(
+            bitmap = iconBitmap!!,
+            contentDescription = displayName,
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape),
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(colors.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = displayName.take(1).uppercase().ifBlank { "?" },
+                style = type.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onPrimaryContainer,
+            )
+        }
+    }
 }
 
 @Composable

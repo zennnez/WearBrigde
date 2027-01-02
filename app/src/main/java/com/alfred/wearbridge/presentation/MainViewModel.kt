@@ -32,6 +32,7 @@ import com.alfred.wearbridge.core.watchlink.WatchPluginCommand
 import com.alfred.wearbridge.core.watchlink.WatchPluginUiState
 import com.alfred.wearbridge.core.watchlink.WatchRootModuleCatalog
 import com.alfred.wearbridge.data.watchlink.WatchAdbState
+import com.alfred.wearbridge.data.watchlink.WatchHookBridgeRepository
 import com.alfred.wearbridge.data.watchlink.WatchHookBridgeState
 import com.alfred.wearbridge.data.apk.WatchApkStageResult
 import com.alfred.wearbridge.data.compat.AppAdaptationUiState
@@ -119,6 +120,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         watchHookBridgeRepository.onLspSnapshot = { installed, ver, modules ->
             watchAdbRepository.applyRemoteLspSnapshot(installed, ver, modules)
+        }
+        watchHookBridgeRepository.onAdbWifiDiscovered = { endpoint, enabled ->
+            if (enabled && !watchAdbRepository.state.value.connected) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    val connected = if (endpoint.isNotBlank()) {
+                        watchAdbRepository.pairAndConnect(endpoint).first
+                    } else {
+                        watchAdbRepository.refreshStatus().connected
+                    }
+                    if (connected) {
+                        maybeAutoInstallWatchPlugins(watchAdbRepository.state.value)
+                    }
+                }
+            }
+        }
+        watchHookBridgeRepository.onWebUiStagedOverBt = { moduleId, localDir ->
+            watchAdbRepository.openStagedWebUi(moduleId, localDir)
+        }
+        watchHookBridgeRepository.onIconsImported = { labels, iconsDir ->
+            watchAdbRepository.applyImportedAppIcons(labels, iconsDir)
+        }
+        watchHookBridgeRepository.onToolkitCommandResult = { _, ok, summary, output ->
+            watchPluginRepository.publishExternalResult(null, ok, summary, output)
         }
     }
     private val updateDownloader = container.updateDownloader
@@ -373,6 +397,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 config = configRepository.currentSyncConfig(),
             )
         }
+        bootstrapWatchHookAndMdns()
     }
 
     fun onAction(action: AppUiAction) {
@@ -673,16 +698,67 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             AppUiAction.RefreshWatchPlugin -> watchPluginRepository.refreshConnection()
             is AppUiAction.RunWatchPluginCommand -> {
-                val error = watchPluginRepository.sendCommand(action.command, action.args)
-                if (error != null) emitMessage(error, isError = true)
+                when {
+                    watchPluginRepository.state.value.connected -> {
+                        val error = watchPluginRepository.sendCommand(action.command, action.args)
+                        if (error != null) emitMessage(error, isError = true)
+                    }
+                    watchAdbRepository.state.value.connected -> {
+                        viewModelScope.launch {
+                            val (ok, summary, text) = withContext(Dispatchers.IO) {
+                                watchAdbRepository.runWatchToolkitCommandOverAdb(action.command.wire, action.args)
+                            }
+                            watchPluginRepository.publishExternalResult(action.command, ok, summary, text)
+                            emitMessage(summary, isError = !ok)
+                        }
+                    }
+                    watchHookBridgeRepository.state.value.moduleInstalled || watchTelemetryStore.state.value.connectionType.isConnected -> {
+                        runWatchAdbTask {
+                            watchHookBridgeRepository.sendCommandOverDataLayer(
+                                "TOOLKIT_CMD",
+                                buildJsonArgs("command" to action.command.wire, "args" to action.args),
+                            )
+                        }
+                    }
+                    else -> emitMessage("Connect WatchLink, WatchHook BT, or Wireless ADB first", isError = true)
+                }
             }
             is AppUiAction.SilentInstallWatchApk -> {
-                val error = watchPluginRepository.silentInstallApk(
-                    uri = action.uri,
-                    downgrade = action.downgrade,
-                    grantAll = action.grantAll,
-                )
-                if (error != null) emitMessage(error, isError = true)
+                when {
+                    watchPluginRepository.state.value.connected -> {
+                        val error = watchPluginRepository.silentInstallApk(
+                            uri = action.uri,
+                            downgrade = action.downgrade,
+                            grantAll = action.grantAll,
+                        )
+                        if (error != null) emitMessage(error, isError = true)
+                    }
+                    watchAdbRepository.state.value.connected -> runWatchAdbTask {
+                        val appCtx = getApplication<Application>()
+                        val tmp = File(appCtx.cacheDir, "silent_install_watch.apk")
+                        try {
+                            appCtx.contentResolver.openInputStream(action.uri)?.use { inp ->
+                                tmp.outputStream().use { out -> inp.copyTo(out) }
+                            } ?: return@runWatchAdbTask (false to "Cannot open APK")
+                            watchAdbRepository.installWatchApkFile(tmp, "Silent Watch APK")
+                        } finally {
+                            tmp.delete()
+                        }
+                    }
+                    watchHookBridgeRepository.state.value.moduleInstalled || watchTelemetryStore.state.value.connectionType.isConnected -> {
+                        runWatchAdbTask {
+                            val tid = System.currentTimeMillis().toString()
+                            watchHookBridgeRepository.streamFileOverChannel(
+                                channelPath = "${WatchHookBridgeRepository.PATH_CH_APK}$tid",
+                                openInputStream = {
+                                    getApplication<Application>().contentResolver.openInputStream(action.uri)
+                                        ?: throw IllegalStateException("Cannot open APK")
+                                },
+                            )
+                        }
+                    }
+                    else -> emitMessage("Connect WatchLink, WatchHook BT, or Wireless ADB first", isError = true)
+                }
             }
             AppUiAction.ClearWatchPluginResult -> watchPluginRepository.clearLastResult()
             is AppUiAction.CheckWatchPluginUpdate -> checkWatchPluginUpdate(manual = action.manual)
@@ -738,14 +814,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AppUiAction.RunWatchDirtyFragExploit -> runWatchAdbTask { watchAdbRepository.runDirtyFragExploit() }
             AppUiAction.InstallWatchMagiskApk -> runWatchAdbTask { watchAdbRepository.installWatchMagiskApk() }
             is AppUiAction.InstallWatchMagiskModule -> runWatchAdbTask {
-                watchAdbRepository.installWatchMagiskModule(action.uri)
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.installWatchMagiskModule(action.uri)
+                } else {
+                    val tid = System.currentTimeMillis().toString()
+                    watchHookBridgeRepository.streamFileOverChannel(
+                        channelPath = "${WatchHookBridgeRepository.PATH_CH_MODULE}$tid",
+                        openInputStream = {
+                            getApplication<Application>().contentResolver.openInputStream(action.uri)
+                                ?: throw IllegalStateException("Cannot open module zip")
+                        },
+                    )
+                }
             }
             AppUiAction.RefreshWatchMagiskState -> runWatchAdbTask {
-                if (watchAdbRepository.state.value.connected) {
-                    watchAdbRepository.refreshWatchMagiskState()
+                val res = if (watchAdbRepository.state.value.connected) {
+                    val r = watchAdbRepository.refreshWatchMagiskState()
+                    if (watchAdbRepository.state.value.watchIconsDir.isBlank() ||
+                        watchAdbRepository.state.value.iconsVersion == 0
+                    ) {
+                        watchAdbRepository.syncWatchAppIconsOverAdb()
+                    }
+                    r
                 } else {
                     watchHookBridgeRepository.sendCommandOverDataLayer("MAGISK_STATUS")
                 }
+                res
             }
             is AppUiAction.ToggleWatchMagiskModule -> runWatchAdbTask {
                 if (watchAdbRepository.state.value.connected) {
@@ -887,9 +981,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             is AppUiAction.OpenWatchMagiskWebUi -> runWatchAdbTask {
-                watchAdbRepository.stageModuleWebUi(action.moduleId)
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.stageModuleWebUi(action.moduleId)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "STAGE_WEBUI",
+                        buildJsonArgs("moduleId" to action.moduleId),
+                    )
+                }
             }
             AppUiAction.DismissWatchMagiskWebUi -> watchAdbRepository.dismissModuleWebUi()
+            AppUiAction.RefreshWatchInstalledPackages -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    val pkgs = watchAdbRepository.refreshInstalledWatchPackages()
+                    (pkgs.isNotEmpty()) to "Loaded ${pkgs.size} installed watch packages"
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("MAGISK_STATUS")
+                }
+            }
+            AppUiAction.SyncWatchAppIcons -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.syncWatchAppIconsOverAdb()
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("EXPORT_APP_ICONS", buildJsonArgs("stream" to true))
+                }
+            }
 
             AppUiAction.PushWatchHookModule -> runWatchAdbTask {
                 val cfgJson = watchHookBridgeRepository.state.value.toConfigJson()
@@ -907,10 +1023,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         "spoofLockedBootloader" -> cur.copy(spoofLockedBootloader = action.enabled)
                         "unlockWatchShm" -> cur.copy(unlockWatchShm = action.enabled)
                         "spoofManufacturerSamsung" -> cur.copy(spoofManufacturerSamsung = action.enabled)
+                        "adbWifiEnabled" -> cur.copy(adbWifiEnabled = action.enabled)
                         else -> cur
                     }
                 }
-                syncWatchHookConfig(updated, restartTargets = false)
+                if (action.key == "adbWifiEnabled") {
+                    runWatchAdbTask {
+                        if (watchAdbRepository.state.value.connected) {
+                            watchAdbRepository.runCustomShellCommand(
+                                "settings put global adb_wifi_enabled ${if (action.enabled) 1 else 0}; settings put global adb_allowed_connection_time 0",
+                                asRoot = true,
+                            )
+                        } else {
+                            watchHookBridgeRepository.sendCommandOverDataLayer(
+                                "ENABLE_ADB_WIFI",
+                                buildJsonArgs("enabled" to action.enabled, "persist" to true),
+                            )
+                        }
+                    }
+                } else {
+                    syncWatchHookConfig(updated, restartTargets = false)
+                }
             }
             is AppUiAction.SetWatchHookCsc -> {
                 val updated = watchHookBridgeRepository.updateSettings {
@@ -1179,6 +1312,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     watchAdbRepository.installWatchApkFile(
                         apkFile = File(staged.stagedFilePath),
                         label = staged.labelOrPackage,
+                    )
+                }
+                emitMessage(msg, isError = !ok)
+                if (ok) return@launch
+            }
+            if (watchHookBridgeRepository.state.value.moduleInstalled || watchTelemetryStore.state.value.connectionType.isConnected) {
+                val (ok, msg) = withContext(Dispatchers.IO) {
+                    val tid = System.currentTimeMillis().toString()
+                    watchHookBridgeRepository.streamFileOverChannel(
+                        channelPath = "${WatchHookBridgeRepository.PATH_CH_APK}$tid",
+                        openInputStream = { File(staged.stagedFilePath).inputStream() },
                     )
                 }
                 emitMessage(msg, isError = !ok)
@@ -2691,7 +2835,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        emitMessage("Connect WatchLink or Wireless ADB first", isError = true)
+        if (watchHookBridgeRepository.state.value.moduleInstalled || watchTelemetryStore.state.value.connectionType.isConnected) {
+            runWatchAdbTask {
+                watchHookBridgeRepository.sendCommandOverDataLayer(
+                    "TOOLKIT_CMD",
+                    buildJsonArgs(
+                        "command" to WatchPluginCommand.PACKAGE_MANAGE.wire,
+                        "args" to buildJsonArgs("action" to "enable", "pkg" to PackageNames.GOOGLE_WALLET),
+                    ),
+                )
+            }
+            return
+        }
+        emitMessage("Connect WatchLink, WatchHook BT, or Wireless ADB first", isError = true)
     }
 
     private fun setupWatchDevAndHealthPlatform() {
@@ -2729,7 +2885,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        emitMessage("Connect WatchLink or Wireless ADB first", isError = true)
+        if (watchHookBridgeRepository.state.value.moduleInstalled || watchTelemetryStore.state.value.connectionType.isConnected) {
+            runWatchAdbTask {
+                watchHookBridgeRepository.sendCommandOverDataLayer(
+                    "TOOLKIT_CMD",
+                    buildJsonArgs(
+                        "command" to WatchPluginCommand.SHM_TOOLKIT.wire,
+                        "args" to buildJsonArgs("action" to "unlock_all"),
+                    ),
+                )
+            }
+            return
+        }
+        emitMessage("Connect WatchLink, WatchHook BT, or Wireless ADB first", isError = true)
     }
 
     private fun toggleStockWatchShm(disableForLibreWrist: Boolean) {
@@ -2753,7 +2921,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (err != null) emitMessage(err, isError = true)
             return
         }
-        emitMessage("Connect WatchLink or Wireless ADB first", isError = true)
+        if (watchHookBridgeRepository.state.value.moduleInstalled || watchTelemetryStore.state.value.connectionType.isConnected) {
+            runWatchAdbTask {
+                watchHookBridgeRepository.sendCommandOverDataLayer(
+                    "TOOLKIT_CMD",
+                    buildJsonArgs(
+                        "command" to WatchPluginCommand.PACKAGE_MANAGE.wire,
+                        "args" to buildJsonArgs(
+                            "action" to if (disableForLibreWrist) "disable" else "enable",
+                            "pkg" to PackageNames.SHM,
+                        ),
+                    ),
+                )
+            }
+            return
+        }
+        emitMessage("Connect WatchLink, WatchHook BT, or Wireless ADB first", isError = true)
+    }
+
+    /** When WearBridge opens, ask WatchHook over BT to enable Wireless ADB and connect via endpoint/mDNS. */
+    private fun bootstrapWatchHookAndMdns() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val hookCfg = watchHookBridgeRepository.state.value
+            val statusState = watchAdbRepository.refreshStatus()
+            if (statusState.connected) {
+                maybeAutoInstallWatchPlugins(statusState)
+                return@launch
+            }
+            watchHookBridgeRepository.sendCommandOverDataLayer(
+                "GET_STATUS",
+                buildJsonArgs("ensureAdbWifi" to hookCfg.adbWifiEnabled),
+            )
+        }
     }
 
     private fun runWatchAdbCommand(command: String, asRoot: Boolean) {

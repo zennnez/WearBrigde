@@ -1922,42 +1922,29 @@ internal fun AdbConnectDialog(
     val colors = WearBridgeTheme.colors
     val type = WearBridgeTheme.typography
     var endpoint by remember(show, initialEndpoint) { mutableStateOf(initialEndpoint) }
-    var showPairingFields by remember(show, initialEndpoint) { mutableStateOf(false) }
-    var pairEndpoint by remember(show) { mutableStateOf(if (initialEndpoint.isBlank()) initialPairEndpoint else "") }
     var pairCode by remember(show) { mutableStateOf(if (initialEndpoint.isBlank()) initialPairCode else "") }
     val valid = endpoint.trim().isNotEmpty()
-    val hasPairingInput = showPairingFields && pairEndpoint.isNotBlank() && pairCode.isNotBlank()
+    val hasPairingCode = pairCode.trim().isNotEmpty()
 
     WindowDialog(
         show = show,
         title = "Connect Watch Wireless ADB",
-        summary = "On watch: Settings -> Developer options -> Wireless debugging. Enter IP:port to connect; pairing code is only needed once.",
+        summary = "Enter IP:port from Watch Wireless debugging. Leave pairing code blank once already paired; when pairing, enter the pairing IP:port + 6-digit code.",
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ToolkitInputField(
                 value = endpoint,
                 onValueChange = { endpoint = it },
-                placeholder = "Debug IP:port (e.g. 192.168.1.50:37123)",
+                placeholder = "IP:port (e.g. 192.168.1.155:40687)",
             )
-            ToolkitCommandChip(
-                text = if (showPairingFields) "Hide First-Time Pairing" else "First-Time Pairing Code (Optional)",
-                onClick = { showPairingFields = !showPairingFields },
+            ToolkitInputField(
+                value = pairCode,
+                onValueChange = { pairCode = it },
+                placeholder = "Pairing code (optional, 6 digits)",
             )
-            if (showPairingFields) {
-                ToolkitInputField(
-                    value = pairEndpoint,
-                    onValueChange = { pairEndpoint = it },
-                    placeholder = "Pairing IP:port (optional)",
-                )
-                ToolkitInputField(
-                    value = pairCode,
-                    onValueChange = { pairCode = it },
-                    placeholder = "6-digit pairing code (optional)",
-                )
-            }
             Text(
-                text = "After initial pairing, connect directly with IP:port only.",
+                text = "After initial pairing, connect with IP:port only (or tap Discover mDNS).",
                 style = type.caption,
                 color = colors.inkSecondary,
             )
@@ -1971,13 +1958,13 @@ internal fun AdbConnectDialog(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
-                    text = if (hasPairingInput) "Pair & Connect" else "Connect",
+                    text = if (hasPairingCode) "Pair & Connect" else "Connect",
                     enabled = valid,
                     onClick = {
                         onConnect(
                             endpoint.trim(),
-                            if (showPairingFields) pairEndpoint.trim() else "",
-                            if (showPairingFields) pairCode.trim() else "",
+                            if (hasPairingCode) endpoint.trim() else "",
+                            pairCode.trim(),
                         )
                     },
                     modifier = Modifier.weight(1f),

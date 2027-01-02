@@ -225,44 +225,67 @@ class WatchAdbRepository(
         pairEndpoint: String = "",
         pairCode: String = "",
     ): Pair<Boolean, String> {
-        val cleanConnect = connectEndpoint.trim()
-        val cleanPairEndpoint = pairEndpoint.trim()
+        val cleanInput = connectEndpoint.trim()
+        val cleanPairTarget = pairEndpoint.trim().ifBlank { cleanInput }
         val cleanPairCode = pairCode.trim()
-        saveConnectionDetails(cleanConnect, cleanPairEndpoint, cleanPairCode)
+        saveConnectionDetails(cleanInput, if (cleanPairCode.isNotBlank()) cleanPairTarget else "", cleanPairCode)
         val adbBin = resolveAdbBinary() ?: return false to "No adb binary found on phone"
-        if (cleanConnect.isBlank()) return false to "Enter watch Wireless ADB IP:PORT"
-        if (!SAFE_ENDPOINT_REGEX.matches(cleanConnect)) return false to "Invalid IP:PORT format"
+        if (cleanInput.isBlank()) return false to "Enter watch Wireless ADB IP:PORT"
+        if (!SAFE_ENDPOINT_REGEX.matches(cleanInput)) return false to "Invalid IP:PORT format"
 
-        _state.update { it.copy(busy = true, statusText = "Connecting to $cleanConnect…") }
-        val cmds = mutableListOf<String>()
-        if (cleanPairEndpoint.isNotBlank() && cleanPairCode.isNotBlank()) {
-            if (!SAFE_ENDPOINT_REGEX.matches(cleanPairEndpoint) || !SAFE_CODE_REGEX.matches(cleanPairCode)) {
+        _state.update { it.copy(busy = true, statusText = "Connecting to $cleanInput…") }
+        var targetEndpoint = cleanInput
+        var pairOutput = ""
+        if (cleanPairCode.isNotBlank()) {
+            if (!SAFE_ENDPOINT_REGEX.matches(cleanPairTarget) || !SAFE_CODE_REGEX.matches(cleanPairCode)) {
                 _state.update { it.copy(busy = false, statusText = "Invalid pairing IP:PORT or code") }
                 return false to "Invalid pairing IP:PORT or code"
             }
-            cmds += "${adbBinCmd(adbBin)} pair ${shellQuote(cleanPairEndpoint)} ${shellQuote(cleanPairCode)}"
+            val pairRes = shell.exec(
+                "${adbBinCmd(adbBin)} pair ${shellQuote(cleanPairTarget)} ${shellQuote(cleanPairCode)}",
+                timeoutSec = 20L,
+            )
+            pairOutput = pairRes.text
+            if (!pairRes.ok) {
+                val msg = pairOutput.ifBlank { "ADB pairing failed" }
+                _state.update { it.copy(busy = false, statusText = msg, lastOutput = pairOutput) }
+                return false to msg
+            }
+            // If user entered the pairing IP:port as the single IP:port field, resolve the main debug port via mDNS.
+            if (cleanPairTarget == cleanInput) {
+                val hostIp = cleanInput.substringBefore(':')
+                val mdns = discoverMdnsEndpoints(adbBin)
+                targetEndpoint = mdns.firstOrNull { it.startsWith("$hostIp:") && it != cleanPairTarget }
+                    ?: mdns.firstOrNull()
+                    ?: cleanInput
+            }
         }
-        cmds += "${adbBinCmd(adbBin)} connect ${shellQuote(cleanConnect)}"
-        var res = shell.exec(*cmds.toTypedArray(), timeoutSec = 25L)
-        var probe = probeWatchProperties(adbBin, cleanConnect)
-        if (!probe.connected && cleanPairEndpoint.isNotBlank() && cleanPairCode.isNotBlank()) {
-            // Wear OS TLS pairing sometimes requires a fresh adb server before connect succeeds.
-            res = shell.exec(
+
+        var res = shell.exec("${adbBinCmd(adbBin)} connect ${shellQuote(targetEndpoint)}", timeoutSec = 15L)
+        var probe = probeWatchProperties(adbBin, targetEndpoint)
+        if (!probe.connected && cleanPairCode.isNotBlank()) {
+            // Wear OS TLS pairing sometimes requires a fresh adb server + mDNS re-probe before connect succeeds.
+            shell.exec(
                 "${adbBinCmd(adbBin)} kill-server >/dev/null 2>&1 || true",
                 "${adbBinCmd(adbBin)} start-server >/dev/null 2>&1 || true",
-                "${adbBinCmd(adbBin)} connect ${shellQuote(cleanConnect)}",
-                timeoutSec = 25L,
+                timeoutSec = 15L,
             )
-            probe = probeWatchProperties(adbBin, cleanConnect)
+            val hostIp = cleanInput.substringBefore(':')
+            val mdns = discoverMdnsEndpoints(adbBin)
+            targetEndpoint = mdns.firstOrNull { it.startsWith("$hostIp:") && it != cleanPairTarget }
+                ?: targetEndpoint
+            res = shell.exec("${adbBinCmd(adbBin)} connect ${shellQuote(targetEndpoint)}", timeoutSec = 15L)
+            probe = probeWatchProperties(adbBin, targetEndpoint)
         }
         val ok = res.ok && probe.connected
         if (ok) {
-            clearPairingDetails(cleanConnect)
+            clearPairingDetails(targetEndpoint)
         }
+        val combinedOut = listOf(pairOutput, res.text).filter { it.isNotBlank() }.joinToString("\n")
         val status = if (ok) {
-            "Connected to ${probe.model.ifBlank { cleanConnect }}"
+            "Connected to ${probe.model.ifBlank { targetEndpoint }}"
         } else {
-            res.text.ifBlank { "ADB connection failed" }
+            combinedOut.ifBlank { "ADB connection failed" }
         }
         _state.update {
             it.copy(
@@ -276,7 +299,7 @@ class WatchAdbRepository(
                 kernelRelease = probe.kernel,
                 watchRootActive = probe.rootActive,
                 statusText = status,
-                lastOutput = res.text,
+                lastOutput = combinedOut,
             )
         }
         return ok to status
@@ -1324,6 +1347,8 @@ class WatchAdbRepository(
 
     private fun discoverMdnsEndpoints(@Suppress("UNUSED_PARAMETER") adbBin: String): List<String> =
         synchronized(discoveryLock) {
+            // Android 16+ blocks local multicast/NSD unless ACCESS_LOCAL_NETWORK is allowed.
+            shell.exec("cmd appops set ${PackageNames.MODULE} ACCESS_LOCAL_NETWORK allow 2>/dev/null || true", timeoutSec = 4L)
             val discovered = linkedSetOf<String>()
             discovered += discoverMdnsViaUdp()
             discovered += discoverMdnsViaNsd()
@@ -1527,6 +1552,7 @@ class WatchAdbRepository(
                     "echo DISPLAY=\$(getprop ro.build.display.id); " +
                     "echo CSC=\$(getprop ro.csc.sales_code); " +
                     "echo KERNEL=\$(uname -r); " +
+                    "echo MAGISK=\$(magisk -v 2>/dev/null || true); " +
                     "echo ROOT=\$(su -c id 2>/dev/null | grep -c 'uid=0' || echo 0)",
             )
         val res = shell.exec(cmd, timeoutSec = 10L)
@@ -1546,7 +1572,7 @@ class WatchAdbRepository(
             displayId = map["DISPLAY"].orEmpty(),
             csc = map["CSC"].orEmpty(),
             kernel = map["KERNEL"].orEmpty(),
-            rootActive = map["ROOT"] == "1",
+            rootActive = map["ROOT"] == "1" || !map["MAGISK"].isNullOrBlank(),
         )
     }
 

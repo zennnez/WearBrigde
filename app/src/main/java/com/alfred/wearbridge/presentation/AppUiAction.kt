@@ -64,6 +64,7 @@ sealed interface AppUiAction {
     data class ToggleVoiceRecorderMiImport(val enabled: Boolean) : AppUiAction
     data class SetVoiceRecorderExportDir(val dir: String) : AppUiAction
     data class ToggleCameraController(val enabled: Boolean) : AppUiAction
+    data class SetWatchDisplayAlias(val alias: String) : AppUiAction
 
     // Watch APK install push actions
     data class SelectWatchApk(val uri: Uri) : AppUiAction

@@ -107,6 +107,8 @@ data class SyncConfig(
     val voiceRecorderExportDir: String = "",
     /** Opt-in Watch Camera Controller Tier A bridge for Xiaomi Camera. */
     val cameraControllerEnabled: Boolean = false,
+    /** Optional custom watch display alias shown in Galaxy Wearable (blank = stock name). */
+    val watchDisplayAlias: String = "",
 ) {
     /** True when at least one watch -> phone channel is enabled. */
     val anyWatchToPhone: Boolean
@@ -178,6 +180,7 @@ data class SyncConfig(
         .putBoolean(KEY_VOICE_RECORDER_MI_IMPORT, voiceRecorderMiImport)
         .putString(KEY_VOICE_RECORDER_EXPORT_DIR, voiceRecorderExportDir.trim())
         .putBoolean(KEY_CAMERA_CONTROLLER_ENABLED, cameraControllerEnabled)
+        .putString(KEY_WATCH_DISPLAY_ALIAS, watchDisplayAlias.trim())
 
     companion object {
         const val PREFS_NAME = "config"
@@ -223,6 +226,7 @@ data class SyncConfig(
         const val KEY_VOICE_RECORDER_MI_IMPORT = "voice_recorder_mi_import"
         const val KEY_VOICE_RECORDER_EXPORT_DIR = "voice_recorder_export_dir"
         const val KEY_CAMERA_CONTROLLER_ENABLED = "camera_controller_enabled"
+        const val KEY_WATCH_DISPLAY_ALIAS = "watch_display_alias"
 
         const val KEY_SUPPRESS_UNTIL = "suppress_until"
         const val KEY_CONFIG_SCHEMA_VERSION = "config_schema_version"
@@ -391,6 +395,10 @@ data class SyncConfig(
                 KEY_CAMERA_CONTROLLER_ENABLED,
                 DEFAULT.cameraControllerEnabled,
             ),
+            watchDisplayAlias = prefs.getString(
+                KEY_WATCH_DISPLAY_ALIAS,
+                DEFAULT.watchDisplayAlias,
+            )?.trim().orEmpty(),
         )
     }
 }

@@ -156,6 +156,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var updateDownloadJob: Job? = null
     private var updateDownloadCancelFlag: AtomicBoolean = AtomicBoolean(false)
     private var pendingInstallAfterPermission: Boolean = false
+    private var autoInstallWatchPluginsAttempted: Boolean = false
 
     private data class ActiveWatchPluginPush(
         val tag: String,
@@ -592,6 +593,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is AppUiAction.ToggleCameraController -> {
                 updateSyncConfig { it.copy(cameraControllerEnabled = action.enabled) }
                 notifyWatchCameraOobeSync()
+            }
+
+            is AppUiAction.SetWatchDisplayAlias -> {
+                val cleaned = action.alias.trim().take(48)
+                updateSyncConfig { it.copy(watchDisplayAlias = cleaned) }
+                emitMessage(
+                    if (cleaned.isEmpty()) "Watch display alias reset to stock"
+                    else "Watch display alias set to \"$cleaned\" (restart Watch Plugin to apply)",
+                )
             }
 
             // Watch APK install push
@@ -2414,7 +2424,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshWatchAdb() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { watchAdbRepository.refreshStatus() }
+            val state = withContext(Dispatchers.IO) { watchAdbRepository.refreshStatus() }
+            if (state.connected) {
+                maybeAutoInstallWatchPlugins(state)
+            }
         }
     }
 
@@ -2424,6 +2437,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 watchAdbRepository.pairAndConnect(endpoint, pairEndpoint, pairCode)
             }
             emitMessage(msg, isError = !ok)
+            if (ok) {
+                maybeAutoInstallWatchPlugins(watchAdbRepository.state.value)
+            }
+        }
+    }
+
+    /**
+     * When Watch ADB + Watch Root (`su`) are connected and WatchLink/WatchHook are missing on
+     * the watch, auto-installs and launches them silently once per session.
+     */
+    private suspend fun maybeAutoInstallWatchPlugins(adbState: WatchAdbState) {
+        if (autoInstallWatchPluginsAttempted || !adbState.connected) return
+        autoInstallWatchPluginsAttempted = true
+        withContext(Dispatchers.IO) {
+            if (!watchPluginRepository.state.value.connected) {
+                if (watchAdbRepository.isWatchPackageInstalled(PackageNames.MODULE)) {
+                    watchAdbRepository.launchWatchPackage(PackageNames.MODULE)
+                    watchPluginRepository.refreshConnection()
+                } else if (adbState.watchRootActive) {
+                    val cached = watchPluginUpdateDownloader.findLatestCachedApk()
+                    if (cached != null) {
+                        val (ok, summary) = watchAdbRepository.installWatchLinkPlugin(cached)
+                        if (ok) {
+                            watchPluginRepository.refreshConnection()
+                            emitMessage("Auto-installed WatchLink via watch root: $summary")
+                        }
+                    }
+                }
+            }
+            if (adbState.watchRootActive && !watchAdbRepository.isWatchPackageInstalled("cn.com.nameidi.wearbridge.watchhook")) {
+                watchAdbRepository.pushAndEnableWatchHookModule(watchHookBridgeRepository.state.value.toConfigJson())
+            }
         }
     }
 

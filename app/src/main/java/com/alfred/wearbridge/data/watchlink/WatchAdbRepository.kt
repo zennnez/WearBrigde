@@ -99,8 +99,6 @@ class WatchAdbRepository(
     private val _state = MutableStateFlow(
         WatchAdbState(
             endpoint = prefs?.getString(KEY_ENDPOINT, "").orEmpty(),
-            pairEndpoint = prefs?.getString(KEY_PAIR_ENDPOINT, "").orEmpty(),
-            pairCode = prefs?.getString(KEY_PAIR_CODE, "").orEmpty(),
         ),
     )
     val state: StateFlow<WatchAdbState> = _state.asStateFlow()
@@ -125,6 +123,22 @@ class WatchAdbRepository(
                 endpoint = cleanEndpoint,
                 pairEndpoint = cleanPairEndpoint,
                 pairCode = cleanPairCode,
+            )
+        }
+    }
+
+    private fun clearPairingDetails(connectedEndpoint: String) {
+        val cleanEndpoint = connectedEndpoint.trim()
+        prefs?.edit()
+            ?.putString(KEY_ENDPOINT, cleanEndpoint)
+            ?.remove(KEY_PAIR_ENDPOINT)
+            ?.remove(KEY_PAIR_CODE)
+            ?.apply()
+        _state.update {
+            it.copy(
+                endpoint = cleanEndpoint,
+                pairEndpoint = "",
+                pairCode = "",
             )
         }
     }
@@ -242,6 +256,9 @@ class WatchAdbRepository(
             probe = probeWatchProperties(adbBin, cleanConnect)
         }
         val ok = res.ok && probe.connected
+        if (ok) {
+            clearPairingDetails(cleanConnect)
+        }
         val status = if (ok) {
             "Connected to ${probe.model.ifBlank { cleanConnect }}"
         } else {
@@ -850,6 +867,30 @@ class WatchAdbRepository(
                 return false to "Package $cleanPkg not found on watch"
             }
         return setWatchMagiskSuPolicy(uid, if (grant) 2 else 1)
+    }
+
+    /** Checks whether [packageName] is installed on the connected watch over ADB. */
+    fun isWatchPackageInstalled(packageName: String): Boolean {
+        val cleanPkg = packageName.trim()
+        if (!cleanPkg.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false
+        val res = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell pm path ${shellQuote(cleanPkg)} 2>/dev/null || true",
+            timeoutSec = 8L,
+        )
+        return res.ok && res.text.contains("package:")
+    }
+
+    /** Launches [packageName]'s main activity on the connected watch over ADB. */
+    fun launchWatchPackage(packageName: String): Boolean {
+        val cleanPkg = packageName.trim()
+        if (!cleanPkg.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
+        val (adbBin, serial) = ensureReadyEndpoint() ?: return false
+        val res = shell.exec(
+            "${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell monkey -p ${shellQuote(cleanPkg)} -c android.intent.category.LAUNCHER 1 2>/dev/null || true",
+            timeoutSec = 8L,
+        )
+        return res.ok
     }
 
     /**

@@ -11,6 +11,7 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.view.View
 import com.alfred.wearbridge.core.contract.PackageNames
+import com.alfred.wearbridge.hook.runtime.HookConfig
 import com.alfred.wearbridge.hook.runtime.HookDsl
 import com.alfred.wearbridge.hook.runtime.HookLog
 import com.alfred.wearbridge.hook.runtime.HookRuntime
@@ -307,6 +308,22 @@ internal object WearableDeviceHook {
             }
         }
         HookLog.i("wearable device spoof installed (with SA & AOSP compat passthrough)")
+
+        // Custom watch display alias (inspired by galaxy-watch-tweaker WatchDisplayNameHook).
+        safely("watch display alias hook") {
+            for (method in sharedUtilsCls.declaredMethods) {
+                if (method.name != "getAliasName" || method.returnType != String::class.java) continue
+                HookRuntime.hook(method).intercept { chain ->
+                    val original = chain.proceed() as? String
+                    val customAlias = HookConfig.current().watchDisplayAlias.trim()
+                    if (customAlias.isNotEmpty() && !original.isNullOrBlank()) {
+                        customAlias
+                    } else {
+                        original
+                    }
+                }
+            }
+        }
 
         // Guard 1: Dashboard device-bar OneUI / SEM checks (Kotlin `object Util` instance methods).
         var deviceBarHooked = 0

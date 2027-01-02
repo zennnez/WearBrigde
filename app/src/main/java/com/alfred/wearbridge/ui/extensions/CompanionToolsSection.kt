@@ -80,6 +80,7 @@ fun CompanionToolsSection(
     val adbHint = if (adbReady) null else "Connect Watch Wireless ADB first"
 
     var showExportDirDialog by remember { mutableStateOf(false) }
+    var showWatchAliasDialog by remember { mutableStateOf(false) }
     var showTransferGuide by remember { mutableStateOf(false) }
     var showAdbConnectDialog by remember { mutableStateOf(false) }
     var showAdbShellDialog by remember { mutableStateOf(false) }
@@ -147,6 +148,13 @@ fun CompanionToolsSection(
                     onCheckedChange = { enabled ->
                         onAction(AppUiAction.ToggleCameraController(enabled))
                     },
+                )
+                CardDivider()
+                BridgeActionRow(
+                    title = "Watch Display Name Override",
+                    summary = config.watchDisplayAlias.ifBlank { "Stock watch name (tap to set custom Galaxy Wearable alias)" },
+                    summaryMaxLines = 2,
+                    onClick = { showWatchAliasDialog = true },
                 )
             }
         }
@@ -383,6 +391,16 @@ fun CompanionToolsSection(
         onDismiss = { showExportDirDialog = false },
     )
 
+    WatchDisplayAliasDialog(
+        show = showWatchAliasDialog,
+        currentAlias = config.watchDisplayAlias,
+        onSave = { alias ->
+            showWatchAliasDialog = false
+            onAction(AppUiAction.SetWatchDisplayAlias(alias))
+        },
+        onDismiss = { showWatchAliasDialog = false },
+    )
+
     ConfirmDialog(
         show = showTransferGuide,
         title = "Transfer Watch Without Reset",
@@ -499,6 +517,69 @@ internal fun Watch4RootGuideDialog(
         },
         onDismiss = onDismiss,
     )
+}
+
+@Composable
+private fun WatchDisplayAliasDialog(
+    show: Boolean,
+    currentAlias: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = WearBridgeTheme.colors
+    val type = WearBridgeTheme.typography
+    var draft by remember(show, currentAlias) { mutableStateOf(currentAlias) }
+
+    WindowDialog(
+        show = show,
+        title = "Watch Display Name Override",
+        summary = "Overrides the watch alias shown inside Galaxy Wearable (blank = stock name). Restart Watch Plugin to apply.",
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(WearBridgeTokens.ChipShape)
+                    .background(colors.well)
+                    .border(WearBridgeTokens.HairlineBorder, colors.controlBorder, WearBridgeTokens.ChipShape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                if (draft.isEmpty()) {
+                    Text(
+                        text = "e.g. Galaxy Watch4 Classic",
+                        style = type.monoMeta,
+                        color = colors.inkTertiary,
+                        maxLines = 1,
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    textStyle = type.monoMeta.copy(color = colors.inkPrimary),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TextButton(
+                    text = "Reset Stock",
+                    onClick = { onSave("") },
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = "Save",
+                    onClick = { onSave(draft.trim()) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+        }
+    }
 }
 
 @Composable

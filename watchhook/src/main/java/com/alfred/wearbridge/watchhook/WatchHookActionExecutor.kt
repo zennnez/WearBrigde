@@ -33,6 +33,10 @@ object WatchHookActionExecutor {
             "SET_MODE" -> handleSetMode(args)
             "SET_TWEAKS" -> handleSetTweaks(args)
             "RUN_SHELL" -> handleRunShell(args)
+            "MAGISK_STATUS" -> handleMagiskStatus()
+            "MAGISK_MODULE_STATE" -> handleMagiskModuleState(args)
+            "MAGISK_SET_SETTING" -> handleMagiskSetSetting(args)
+            "MAGISK_SU_POLICY" -> handleMagiskSuPolicy(args)
             else -> ActionResult(false, "Unknown command: $cmd", JSONObject().put("error", "Unknown command: $cmd").toString())
         }
     }
@@ -224,6 +228,124 @@ object WatchHookActionExecutor {
         if (command.isBlank()) return ActionResult(false, "Blank command", "")
         val res = execSu(command)
         return ActionResult(res.ok, if (res.ok) "Shell command completed" else "Shell command failed", res.output)
+    }
+
+    private fun handleMagiskStatus(): ActionResult {
+        val script = buildString {
+            append("echo MAGISK_VER=\$(magisk -v 2>/dev/null || magisk -V 2>/dev/null || echo ''); ")
+            append("echo ZYGISK=\$(magisk --sqlite \"SELECT value FROM settings WHERE key='zygisk';\" 2>/dev/null | head -n 1); ")
+            append("echo DENYLIST=\$(magisk --sqlite \"SELECT value FROM settings WHERE key='denylist';\" 2>/dev/null | head -n 1); ")
+            append("for d in /data/adb/modules/*; do [ -d \"\$d\" ] || continue; id=\$(basename \"\$d\"); ")
+            append("name=\$(grep -m1 \"^name=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
+            append("ver=\$(grep -m1 \"^version=\" \"\$d/module.prop\" 2>/dev/null | cut -d= -f2- | tr \"|\\r\\n\" \"   \"); ")
+            append("en=1; [ -f \"\$d/disable\" ] && en=0; rem=0; [ -f \"\$d/remove\" ] && rem=1; ")
+            append("echo \"MOD|\$id|\${name:-\$id}|\$ver|\$en|\$rem\"; done 2>/dev/null || true; ")
+            append("magisk --sqlite \"SELECT uid,policy FROM policies ORDER BY uid;\" 2>/dev/null | sed 's/^/POL|/' || true; ")
+            append("pm list packages -U 2>/dev/null | sed 's/^/PKG|/' || true")
+        }
+        val res = execSu(script)
+        val lines = res.output.lines()
+        val magiskVer = lines.firstOrNull { it.startsWith("MAGISK_VER=") }?.substringAfter('=')?.trim().orEmpty()
+        val zygisk = lines.firstOrNull { it.startsWith("ZYGISK=") }?.substringAfter("value=")?.trim() == "1"
+        val denylist = lines.firstOrNull { it.startsWith("DENYLIST=") }?.substringAfter("value=")?.trim() == "1"
+        val uidToPkg = mutableMapOf<Int, String>()
+        lines.filter { it.startsWith("PKG|") }.forEach { line ->
+            val pkg = line.substringAfter("package:").substringBefore(' ').trim()
+            val uid = line.substringAfter("uid:", "").substringBefore(',').trim().toIntOrNull()
+            if (pkg.isNotEmpty() && uid != null && uid !in uidToPkg) uidToPkg[uid] = pkg
+        }
+        val modulesArr = JSONArray()
+        lines.filter { it.startsWith("MOD|") }.forEach { line ->
+            val parts = line.split('|')
+            if (parts.size >= 6) {
+                val id = parts[1].trim()
+                modulesArr.put(
+                    JSONObject()
+                        .put("id", id)
+                        .put("name", parts[2].trim().ifEmpty { id })
+                        .put("version", parts[3].trim())
+                        .put("enabled", parts[4].trim() == "1")
+                        .put("pendingRemove", parts[5].trim() == "1"),
+                )
+            }
+        }
+        val policiesArr = JSONArray()
+        lines.filter { it.startsWith("POL|") }.forEach { line ->
+            val raw = line.removePrefix("POL|")
+            val uid = raw.substringAfter("uid=", "").substringBefore('|').trim().toIntOrNull()
+            if (uid != null) {
+                val pol = raw.substringAfter("policy=", "").substringBefore('|').trim().toIntOrNull() ?: 2
+                policiesArr.put(
+                    JSONObject()
+                        .put("uid", uid)
+                        .put("packageName", uidToPkg[uid] ?: "uid:$uid")
+                        .put("policy", pol),
+                )
+            }
+        }
+        val ok = res.ok && magiskVer.isNotBlank()
+        val payload = JSONObject()
+            .put("magiskVersion", magiskVer)
+            .put("zygiskEnabled", zygisk)
+            .put("denylistEnabled", denylist)
+            .put("modules", modulesArr)
+            .put("suPolicies", policiesArr)
+            .toString()
+        val summary = if (ok) {
+            "Magisk $magiskVer: ${modulesArr.length()} modules, ${policiesArr.length()} su policies (BT)"
+        } else {
+            "Watch Magisk root inactive or su denied"
+        }
+        return ActionResult(ok, summary, payload)
+    }
+
+    private fun handleMagiskModuleState(args: JSONObject): ActionResult {
+        val moduleId = args.optString("moduleId", "").trim()
+        if (!moduleId.matches(Regex("[A-Za-z0-9._-]+"))) {
+            return ActionResult(false, "Invalid module id: $moduleId", "")
+        }
+        val dir = "/data/adb/modules/$moduleId"
+        val ops = buildList {
+            if (args.has("enabled")) {
+                add(if (args.optBoolean("enabled")) "rm -f \"$dir/disable\"" else "touch \"$dir/disable\"")
+            }
+            if (args.has("remove")) {
+                add(if (args.optBoolean("remove")) "touch \"$dir/remove\"" else "rm -f \"$dir/remove\"")
+            }
+        }.joinToString(" && ")
+        if (ops.isEmpty()) return handleMagiskStatus()
+        val res = execSu("test -d \"$dir\" && $ops")
+        if (!res.ok) return ActionResult(false, "Failed updating $moduleId", res.output)
+        return handleMagiskStatus()
+    }
+
+    private fun handleMagiskSetSetting(args: JSONObject): ActionResult {
+        val key = args.optString("key", "").trim()
+        if (key != "zygisk" && key != "denylist") {
+            return ActionResult(false, "Unsupported Magisk setting: $key", "")
+        }
+        val v = if (args.optBoolean("enabled", false)) 1 else 0
+        val res = execSu("magisk --sqlite \"REPLACE INTO settings(key,value) VALUES('$key',$v);\"")
+        if (!res.ok) return ActionResult(false, "Failed updating $key", res.output)
+        return handleMagiskStatus()
+    }
+
+    private fun handleMagiskSuPolicy(args: JSONObject): ActionResult {
+        val pkg = args.optString("packageName", "").trim()
+        var uid = args.optInt("uid", -1)
+        if (uid <= 0 && pkg.matches(Regex("[A-Za-z0-9._]+"))) {
+            val uidOut = execSu("pm list packages -U ${shellQuote(pkg)} | head -n 1")
+            uid = uidOut.output.substringAfter("uid:", "").substringBefore(',').trim().toIntOrNull() ?: -1
+        }
+        if (uid <= 0) return ActionResult(false, "Invalid package or UID", "")
+        val policy = args.optInt("policy", 2)
+        val sql = when (policy) {
+            1, 2 -> "REPLACE INTO policies(uid,policy,until,logging,notification) VALUES($uid,$policy,0,1,1);"
+            else -> "DELETE FROM policies WHERE uid=$uid;"
+        }
+        val res = execSu("magisk --sqlite \"$sql\"")
+        if (!res.ok) return ActionResult(false, "Failed updating su policy", res.output)
+        return handleMagiskStatus()
     }
 
     private data class SuOutput(val ok: Boolean, val output: String)

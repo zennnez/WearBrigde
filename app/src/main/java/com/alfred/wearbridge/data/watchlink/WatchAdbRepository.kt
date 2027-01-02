@@ -791,6 +791,26 @@ class WatchAdbRepository(
         return ok to summary
     }
 
+    /** Updates Magisk UI state from a Bluetooth WatchHook Data Layer snapshot. */
+    fun applyRemoteMagiskSnapshot(
+        magiskVersion: String,
+        zygiskEnabled: Boolean,
+        denylistEnabled: Boolean,
+        modules: List<WatchMagiskModule>,
+        suPolicies: List<WatchMagiskSuPolicy>,
+    ) {
+        _state.update { cur ->
+            cur.copy(
+                watchRootActive = magiskVersion.isNotBlank() || cur.watchRootActive,
+                magiskVersion = magiskVersion.ifBlank { cur.magiskVersion },
+                zygiskEnabled = zygiskEnabled,
+                denylistEnabled = denylistEnabled,
+                magiskModules = modules,
+                magiskSuPolicies = suPolicies,
+            )
+        }
+    }
+
     /** Enable/disable or mark/unmark a Magisk module on the watch for removal on next reboot. */
     fun setWatchMagiskModuleState(
         moduleId: String,

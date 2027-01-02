@@ -71,13 +71,15 @@ fun RootScreen(
     val watchTelemetry = state.watchTelemetry
     val pluginUpdate = state.watchPluginUpdate
     val adbReady = adb.connected && !adb.busy
+    val watchTelemetryConnected = watchTelemetry.connectionType.isConnected
+    val isBtConnected = watchTelemetryConnected || watchPlugin.connected
     val canWatchLink = watchPlugin.connected && !watchPlugin.executing && !watchPlugin.silentApkUploading
     val canWatchAutomation = canWatchLink || adbReady
     val adbHint = if (adbReady) null else "Connect Watch Wireless ADB first"
     val hookReady = !watchHook.busy
+    val magiskBtReady = isBtConnected && watchHook.moduleInstalled && hookReady && !adb.busy
+    val magiskReady = adbReady || magiskBtReady
     val isWatchRooted = adb.watchRootActive || adb.magiskVersion.isNotBlank() || watchHook.rootActive
-    val watchTelemetryConnected = watchTelemetry.connectionType.isConnected
-    val isBtConnected = watchTelemetryConnected || watchPlugin.connected
 
     var showAdbConnectDialog by remember { mutableStateOf(false) }
     var showAdbShellDialog by remember { mutableStateOf(false) }
@@ -104,12 +106,15 @@ fun RootScreen(
         if (!watchPlugin.isRefreshing && !watchPlugin.connected) {
             onAction(AppUiAction.RefreshWatchPlugin)
         }
+        if (!watchHook.busy && isBtConnected) {
+            onAction(AppUiAction.RefreshWatchHookStatus)
+        }
         if (!pluginUpdate.hasChecked && !pluginUpdate.isChecking) {
             onAction(AppUiAction.CheckWatchPluginUpdate(manual = false))
         }
     }
 
-    LaunchedEffect(adb.connected, adb.watchRootActive) {
+    LaunchedEffect(adb.connected, adb.watchRootActive, watchHook.rootActive) {
         if (adb.connected) {
             if (adb.watchRootActive && adb.magiskModules.isEmpty() && !adb.busy) {
                 onAction(AppUiAction.RefreshWatchMagiskState)
@@ -117,6 +122,8 @@ fun RootScreen(
             if (!watchHook.busy) {
                 onAction(AppUiAction.RefreshWatchHookStatus)
             }
+        } else if (watchHook.rootActive && adb.magiskModules.isEmpty() && isBtConnected && !watchHook.busy) {
+            onAction(AppUiAction.RefreshWatchMagiskState)
         }
     }
 
@@ -215,9 +222,9 @@ fun RootScreen(
                         )
                         ActionChip(
                             text = "Sync Root & Hooks",
-                            enabled = adbReady || (canWatchLink && hookReady),
+                            enabled = magiskReady || (canWatchLink && hookReady),
                             onClick = {
-                                if (adbReady) {
+                                if (magiskReady) {
                                     onAction(AppUiAction.RefreshWatchMagiskState)
                                 }
                                 onAction(AppUiAction.RefreshWatchHookStatus)
@@ -366,14 +373,14 @@ fun RootScreen(
                                     text = if (adb.zygiskEnabled) "Zygisk: ON" else "Zygisk: OFF",
                                     prominent = adb.zygiskEnabled,
                                     accentColor = if (adb.zygiskEnabled) colors.primary else colors.inkSecondary,
-                                    enabled = adbReady,
+                                    enabled = magiskReady,
                                     onClick = { onAction(AppUiAction.SetWatchMagiskSetting("zygisk", !adb.zygiskEnabled)) },
                                 )
                                 ActionChip(
                                     text = if (adb.denylistEnabled) "DenyList: ON" else "DenyList: OFF",
                                     prominent = adb.denylistEnabled,
                                     accentColor = if (adb.denylistEnabled) colors.primary else colors.inkSecondary,
-                                    enabled = adbReady,
+                                    enabled = magiskReady,
                                     onClick = { onAction(AppUiAction.SetWatchMagiskSetting("denylist", !adb.denylistEnabled)) },
                                 )
                                 ActionChip(
@@ -388,7 +395,7 @@ fun RootScreen(
                                 )
                                 ActionChip(
                                     text = "Refresh Magisk",
-                                    enabled = adbReady,
+                                    enabled = magiskReady,
                                     onClick = { onAction(AppUiAction.RefreshWatchMagiskState) },
                                 )
                             }
@@ -434,13 +441,13 @@ fun RootScreen(
                                             }
                                             ActionChip(
                                                 text = if (mod.enabled) "Disable" else "Enable",
-                                                enabled = adbReady,
+                                                enabled = magiskReady,
                                                 onClick = { onAction(AppUiAction.ToggleWatchMagiskModule(mod.id, !mod.enabled)) },
                                             )
                                             ActionChip(
                                                 text = if (mod.pendingRemove) "Undo" else "Remove",
                                                 accentColor = if (mod.pendingRemove) colors.inkSecondary else colors.danger,
-                                                enabled = adbReady,
+                                                enabled = magiskReady,
                                                 onClick = { onAction(AppUiAction.RemoveWatchMagiskModule(mod.id, !mod.pendingRemove)) },
                                             )
                                         }
@@ -469,7 +476,7 @@ fun RootScreen(
                                 ActionChip(
                                     text = "Grant su",
                                     prominent = true,
-                                    enabled = adbReady && suPkgInput.trim().isNotEmpty(),
+                                    enabled = magiskReady && suPkgInput.trim().isNotEmpty(),
                                     onClick = {
                                         onAction(AppUiAction.GrantWatchMagiskSuPackage(suPkgInput.trim(), grant = true))
                                         suPkgInput = ""
@@ -496,13 +503,13 @@ fun RootScreen(
                                             ActionChip(
                                                 text = if (granted) "Deny" else "Grant",
                                                 accentColor = if (granted) colors.inkSecondary else colors.primary,
-                                                enabled = adbReady,
+                                                enabled = magiskReady,
                                                 onClick = { onAction(AppUiAction.SetWatchMagiskSuPolicy(pol.uid, if (granted) 1 else 2)) },
                                             )
                                             ActionChip(
                                                 text = "Revoke",
                                                 accentColor = colors.danger,
-                                                enabled = adbReady,
+                                                enabled = magiskReady,
                                                 onClick = { onAction(AppUiAction.SetWatchMagiskSuPolicy(pol.uid, -1)) },
                                             )
                                         }

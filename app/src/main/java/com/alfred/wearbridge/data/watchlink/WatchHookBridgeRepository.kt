@@ -77,6 +77,14 @@ class WatchHookBridgeRepository(
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<WatchHookBridgeState> = _state.asStateFlow()
 
+    var onMagiskSnapshot: ((
+        magiskVersion: String,
+        zygiskEnabled: Boolean,
+        denylistEnabled: Boolean,
+        modules: List<WatchMagiskModule>,
+        suPolicies: List<WatchMagiskSuPolicy>,
+    ) -> Unit)? = null
+
     private fun loadInitialState(): WatchHookBridgeState {
         val p = prefs ?: return WatchHookBridgeState()
         return WatchHookBridgeState(
@@ -177,6 +185,57 @@ class WatchHookBridgeRepository(
             }
         }
 
+        if (cmd in MAGISK_COMMANDS && ok) {
+            val pObj = runCatching { JSONObject(payload) }.getOrNull()
+            if (pObj != null) {
+                val modArr = pObj.optJSONArray("modules")
+                val modules = buildList {
+                    if (modArr != null) {
+                        for (i in 0 until modArr.length()) {
+                            val m = modArr.optJSONObject(i) ?: continue
+                            val id = m.optString("id", "").trim()
+                            if (id.isNotEmpty()) {
+                                add(
+                                    WatchMagiskModule(
+                                        id = id,
+                                        name = m.optString("name", id).ifBlank { id },
+                                        version = m.optString("version", ""),
+                                        enabled = m.optBoolean("enabled", true),
+                                        pendingRemove = m.optBoolean("pendingRemove", false),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                val polArr = pObj.optJSONArray("suPolicies")
+                val policies = buildList {
+                    if (polArr != null) {
+                        for (i in 0 until polArr.length()) {
+                            val p = polArr.optJSONObject(i) ?: continue
+                            val uid = p.optInt("uid", -1)
+                            if (uid >= 0) {
+                                add(
+                                    WatchMagiskSuPolicy(
+                                        uid = uid,
+                                        packageName = p.optString("packageName", "uid:$uid"),
+                                        policy = p.optInt("policy", 2),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                onMagiskSnapshot?.invoke(
+                    pObj.optString("magiskVersion", ""),
+                    pObj.optBoolean("zygiskEnabled", false),
+                    pObj.optBoolean("denylistEnabled", false),
+                    modules,
+                    policies,
+                )
+            }
+        }
+
         _state.update {
             it.copy(
                 busy = false,
@@ -265,5 +324,11 @@ class WatchHookBridgeRepository(
         private const val KEY_DEFAULT_PAY_COMP = "default_payment_component"
         const val PATH_CMD = "/wearbridge/watchhook/cmd"
         const val PATH_ACK = "/wearbridge/watchhook/ack"
+        private val MAGISK_COMMANDS = setOf(
+            "MAGISK_STATUS",
+            "MAGISK_MODULE_STATE",
+            "MAGISK_SET_SETTING",
+            "MAGISK_SU_POLICY",
+        )
     }
 }

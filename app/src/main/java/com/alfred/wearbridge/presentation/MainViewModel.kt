@@ -113,6 +113,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val keepAliveScheduler = container.keepAliveScheduler
     private val updateRepository = container.updateRepository.apply {
         bindPreferences(app)
+        watchHookBridgeRepository.onMagiskSnapshot = { ver, zygisk, denylist, modules, policies ->
+            watchAdbRepository.applyRemoteMagiskSnapshot(ver, zygisk, denylist, modules, policies)
+        }
     }
     private val updateDownloader = container.updateDownloader
     private val updateInstaller = container.updateInstaller
@@ -724,21 +727,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is AppUiAction.InstallWatchMagiskModule -> runWatchAdbTask {
                 watchAdbRepository.installWatchMagiskModule(action.uri)
             }
-            AppUiAction.RefreshWatchMagiskState -> runWatchAdbTask { watchAdbRepository.refreshWatchMagiskState() }
+            AppUiAction.RefreshWatchMagiskState -> runWatchAdbTask {
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.refreshWatchMagiskState()
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer("MAGISK_STATUS")
+                }
+            }
             is AppUiAction.ToggleWatchMagiskModule -> runWatchAdbTask {
-                watchAdbRepository.setWatchMagiskModuleState(action.moduleId, enabled = action.enabled)
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.setWatchMagiskModuleState(action.moduleId, enabled = action.enabled)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "MAGISK_MODULE_STATE",
+                        buildJsonArgs("moduleId" to action.moduleId, "enabled" to action.enabled),
+                    )
+                }
             }
             is AppUiAction.RemoveWatchMagiskModule -> runWatchAdbTask {
-                watchAdbRepository.setWatchMagiskModuleState(action.moduleId, remove = action.remove)
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.setWatchMagiskModuleState(action.moduleId, remove = action.remove)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "MAGISK_MODULE_STATE",
+                        buildJsonArgs("moduleId" to action.moduleId, "remove" to action.remove),
+                    )
+                }
             }
             is AppUiAction.SetWatchMagiskSetting -> runWatchAdbTask {
-                watchAdbRepository.setWatchMagiskSetting(action.key, action.enabled)
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.setWatchMagiskSetting(action.key, action.enabled)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "MAGISK_SET_SETTING",
+                        buildJsonArgs("key" to action.key, "enabled" to action.enabled),
+                    )
+                }
             }
             is AppUiAction.SetWatchMagiskSuPolicy -> runWatchAdbTask {
-                watchAdbRepository.setWatchMagiskSuPolicy(action.uid, action.policy)
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.setWatchMagiskSuPolicy(action.uid, action.policy)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "MAGISK_SU_POLICY",
+                        buildJsonArgs("uid" to action.uid, "policy" to action.policy),
+                    )
+                }
             }
             is AppUiAction.GrantWatchMagiskSuPackage -> runWatchAdbTask {
-                watchAdbRepository.grantWatchMagiskSuByPackage(action.packageName, action.grant)
+                if (watchAdbRepository.state.value.connected) {
+                    watchAdbRepository.grantWatchMagiskSuByPackage(action.packageName, action.grant)
+                } else {
+                    watchHookBridgeRepository.sendCommandOverDataLayer(
+                        "MAGISK_SU_POLICY",
+                        buildJsonArgs("packageName" to action.packageName, "policy" to if (action.grant) 2 else 1),
+                    )
+                }
             }
             AppUiAction.InspectWatchHomeLauncher -> runWatchAdbTask { watchAdbRepository.inspectWatchHomeAndMemory() }
             is AppUiAction.SetWatchHomeLauncher -> runWatchAdbTask {

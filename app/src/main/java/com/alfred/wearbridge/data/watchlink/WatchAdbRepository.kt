@@ -321,12 +321,17 @@ class WatchAdbRepository(
                 statusText = "${if (restore) "Restoring" else "Freezing"} ${targetPackages.size} packages on $serial…",
             )
         }
-        val script = targetPackages.joinToString("; ") { pkg ->
-            val cmd = if (restore) "pm enable ${pkg.packageName}" else "pm disable-user --user 0 ${pkg.packageName}"
-            "echo '>>> ${pkg.packageName}'; $cmd 2>&1"
+        val script = buildString {
+            for (pkg in targetPackages) {
+                val cmd = if (restore) "pm enable ${pkg.packageName}" else "pm disable-user --user 0 ${pkg.packageName}"
+                append("echo '>>> ${pkg.packageName}'; ")
+                append("if pm path ${pkg.packageName} >/dev/null 2>&1; then $cmd 2>&1 || true; else echo 'SKIP: not installed'; fi; ")
+            }
+            append("echo DEBLOAT_DONE=1")
         }
-        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 30L)
-        val summary = if (res.ok) {
+        val res = shell.exec("${adbBinCmd(adbBin)} -s ${shellQuote(serial)} shell ${shellQuote(script)}", timeoutSec = 45L)
+        val ok = res.ok && res.text.contains("DEBLOAT_DONE=1")
+        val summary = if (ok) {
             "${if (restore) "Restored" else "Froze"} ${targetPackages.size} packages (${preset.title})"
         } else {
             "ADB preset failed: ${res.text}"
@@ -1350,10 +1355,34 @@ class WatchAdbRepository(
             // Android 16+ blocks local multicast/NSD unless ACCESS_LOCAL_NETWORK is allowed.
             shell.exec("cmd appops set ${PackageNames.MODULE} ACCESS_LOCAL_NETWORK allow 2>/dev/null || true", timeoutSec = 4L)
             val discovered = linkedSetOf<String>()
+            discovered += discoverMdnsViaRootShell()
             discovered += discoverMdnsViaUdp()
             discovered += discoverMdnsViaNsd()
             discovered.filter { SAFE_ENDPOINT_REGEX.matches(it) }.distinct()
         }
+
+    private fun discoverMdnsViaRootShell(): List<String> {
+        val pyCmd = "PY=''; for p in /data/user/0/com.agy/files/usr/bin/python /data/data/com.termux/files/usr/bin/python \$(command -v python3 2>/dev/null) \$(command -v python 2>/dev/null); do " +
+            "if [ -x \"\$p\" ]; then PY=\"\$p\"; break; fi; done; " +
+            "[ -n \"\$PY\" ] || exit 0; " +
+            "\"\$PY\" -c 'import socket\n" +
+            "s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\n" +
+            "s.settimeout(1.6)\n" +
+            "q=b\"\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x10_adb-tls-connect\\x04_tcp\\x05local\\x00\\x00\\x0c\\x00\\x01\"\n" +
+            "s.sendto(q,(\"224.0.0.251\",5353))\n" +
+            "while True:\n" +
+            " try:\n" +
+            "  d,a=s.recvfrom(4096)\n" +
+            "  ps=[(d[i+14]<<8)|d[i+15] for i in range(len(d)-16) if d[i:i+2]==b\"\\x00\\x21\" and d[i+2] in (0,0x80) and d[i+3]==1]\n" +
+            "  for p in reversed(ps): print(f\"{a[0]}:{p}\")\n" +
+            " except Exception: break' 2>/dev/null || true"
+        val res = shell.exec(pyCmd, timeoutSec = 6L)
+        if (!res.ok) return emptyList()
+        return res.text.lines()
+            .map { it.trim() }
+            .filter { SAFE_ENDPOINT_REGEX.matches(it) }
+            .distinct()
+    }
 
     private fun discoverMdnsViaUdp(): List<String> {
         val localIps = runCatching {
@@ -1548,12 +1577,14 @@ class WatchAdbRepository(
     private fun probeWatchProperties(adbBin: String, endpoint: String): WatchProbeResult {
         val cmd = "${adbBinCmd(adbBin)} -s ${shellQuote(endpoint)} shell " +
             shellQuote(
-                "echo MODEL=\$(getprop ro.product.model); " +
+                "PATH=/debug_ramdisk:/sbin:/system_ext/bin:\$PATH; " +
+                    "echo MODEL=\$(getprop ro.product.model); " +
                     "echo DISPLAY=\$(getprop ro.build.display.id); " +
                     "echo CSC=\$(getprop ro.csc.sales_code); " +
                     "echo KERNEL=\$(uname -r); " +
                     "echo MAGISK=\$(magisk -v 2>/dev/null || true); " +
-                    "echo ROOT=\$(su -c id 2>/dev/null | grep -c 'uid=0' || echo 0)",
+                    "echo HAS_MAGISK=\$([ -e /debug_ramdisk/magisk -o -d /data/adb/magisk ] && echo 1 || echo 0); " +
+                    "echo ROOT=\$(su -c id 2>/dev/null | grep -c 'uid=0' >/dev/null && echo 1 || echo 0)",
             )
         val res = shell.exec(cmd, timeoutSec = 10L)
         if (!res.ok) return WatchProbeResult(connected = false)
@@ -1572,7 +1603,7 @@ class WatchAdbRepository(
             displayId = map["DISPLAY"].orEmpty(),
             csc = map["CSC"].orEmpty(),
             kernel = map["KERNEL"].orEmpty(),
-            rootActive = map["ROOT"] == "1" || !map["MAGISK"].isNullOrBlank(),
+            rootActive = map["ROOT"] == "1" || !map["MAGISK"].isNullOrBlank() || map["HAS_MAGISK"] == "1",
         )
     }
 
@@ -1582,7 +1613,7 @@ class WatchAdbRepository(
         private const val KEY_PAIR_ENDPOINT = "last_pair_endpoint"
         private const val KEY_PAIR_CODE = "last_pair_code"
         private const val WATCH_ROOT_DIR = "/sdcard/WearBridge/watch_root"
-        private const val WATCHHOOK_PKG = "cn.com.nameidi.wearbridge.watchhook"
+        private const val WATCHHOOK_PKG = "cn.com.nameidi.wearbridge"
         private val SAFE_ENDPOINT_REGEX = Regex("^[a-zA-Z0-9._-]+:[0-9]{1,5}$")
         private val SAFE_CODE_REGEX = Regex("^[0-9]{4,8}$")
         private val SAFE_COMPONENT_REGEX = Regex("^[a-zA-Z0-9._]+(?:/[a-zA-Z0-9._$]+)?$")

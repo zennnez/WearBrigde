@@ -235,7 +235,7 @@ class WatchHookEntry : IXposedHookLoadPackage {
     }
 
     companion object {
-        private const val SELF_PACKAGE = "cn.com.nameidi.wearbridge.watchhook"
+        private const val SELF_PACKAGE = "cn.com.nameidi.wearbridge"
         private const val PKG_CAMERA_CTRL = "com.samsung.android.watch.cameracontroller"
         private const val PKG_WATCH_SYSUI = "com.samsung.android.wearable.sysui"
         private const val PKG_WATCH_SHM = "com.samsung.android.shealthmonitor"

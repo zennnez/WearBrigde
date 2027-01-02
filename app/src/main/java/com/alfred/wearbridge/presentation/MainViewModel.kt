@@ -2557,22 +2557,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (autoInstallWatchPluginsAttempted || !adbState.connected) return
         autoInstallWatchPluginsAttempted = true
         withContext(Dispatchers.IO) {
-            if (!watchPluginRepository.state.value.connected) {
-                if (watchAdbRepository.isWatchPackageInstalled(PackageNames.MODULE)) {
-                    watchAdbRepository.launchWatchPackage(PackageNames.MODULE)
-                    watchPluginRepository.refreshConnection()
-                } else if (adbState.watchRootActive) {
-                    val cached = watchPluginUpdateDownloader.findLatestCachedApk()
-                    if (cached != null) {
-                        val (ok, summary) = watchAdbRepository.installWatchLinkPlugin(cached)
-                        if (ok) {
-                            watchPluginRepository.refreshConnection()
-                            emitMessage("Auto-installed WatchLink via watch root: $summary")
-                        }
-                    }
-                }
-            }
-            if (adbState.watchRootActive && !watchAdbRepository.isWatchPackageInstalled("cn.com.nameidi.wearbridge.watchhook")) {
+            if (adbState.watchRootActive && !watchAdbRepository.isWatchPackageInstalled(PackageNames.MODULE)) {
                 watchAdbRepository.pushAndEnableWatchHookModule(watchHookBridgeRepository.state.value.toConfigJson())
             }
         }

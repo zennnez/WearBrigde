@@ -165,7 +165,7 @@ object WatchHookActionExecutor {
                 "pm grant com.samsung.android.watch.cameracontroller android.permission.BLUETOOTH_SCAN 2>/dev/null || true; " +
                 "pm grant com.samsung.android.watch.cameracontroller android.permission.POST_NOTIFICATIONS 2>/dev/null || true; " +
                 "dumpsys deviceidle whitelist +com.samsung.android.watch.cameracontroller 2>/dev/null || true; " +
-                "dumpsys deviceidle whitelist +cn.com.nameidi.wearbridge.watchhook 2>/dev/null || true; " +
+                "dumpsys deviceidle whitelist +cn.com.nameidi.wearbridge 2>/dev/null || true; " +
                 "am set-standby-bucket com.samsung.android.watch.cameracontroller active 2>/dev/null || true; " +
                 "echo CAM_READY=1",
         )

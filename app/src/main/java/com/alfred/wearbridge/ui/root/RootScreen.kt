@@ -45,7 +45,7 @@ import com.alfred.wearbridge.ui.extensions.AdbConnectDialog
 import com.alfred.wearbridge.ui.extensions.AdbShellDialog
 import com.alfred.wearbridge.ui.extensions.CustomHomeLauncherDialog
 import com.alfred.wearbridge.ui.extensions.DebloatPresetsDialog
-import com.alfred.wearbridge.ui.extensions.Watch4RootGuideDialog
+import com.alfred.wearbridge.ui.extensions.WatchApkInstallCard
 import com.alfred.wearbridge.ui.theme.WearBridgeTheme
 import com.alfred.wearbridge.ui.theme.WearBridgeTokens
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
@@ -84,10 +84,6 @@ fun RootScreen(
     val isWatchRooted = adb.watchRootActive || adb.magiskVersion.isNotBlank() || watchHook.rootActive
 
     var showAdbConnectDialog by remember { mutableStateOf(false) }
-    var showAdbShellDialog by remember { mutableStateOf(false) }
-    var showDebloatPresetsDialog by remember { mutableStateOf(false) }
-    var showCustomLauncherDialog by remember { mutableStateOf(false) }
-    var showWatch4RootGuide by remember { mutableStateOf(false) }
 
     var suPkgInput by remember { mutableStateOf("") }
     var cscInput by remember(watchHook.cscSpoofCode) { mutableStateOf(watchHook.cscSpoofCode) }
@@ -334,17 +330,10 @@ fun RootScreen(
                         )
                         CardDivider()
                         BridgeActionRow(
-                            title = "Watch4 One UI 8 Root Setup Guide",
-                            summary = "Bootloader unlock, Bifrost JZG3, & /sdcard/WearBridge/watch_root/ staging",
-                            summaryMaxLines = 2,
-                            onClick = { showWatch4RootGuide = true },
-                        )
-                        CardDivider()
-                        BridgeActionRow(
-                            title = "Reboot Watch (ADB)",
-                            summary = adbHint ?: "Reboot watch after DirtyFrag flash or bootloader toggle",
+                            title = "Reboot Watch",
+                            summary = if (watchCommandReady) "Reboot watch via ${if (adbReady) "ADB" else "WatchHook BT"}" else "Connect Watch ADB or WatchHook BT first",
                             summaryMaxLines = 1,
-                            enabled = adbReady,
+                            enabled = watchCommandReady,
                             onClick = { onAction(AppUiAction.RebootWatchAdb) },
                         )
                     }
@@ -820,66 +809,14 @@ fun RootScreen(
             }
         }
 
-        item(key = "watch_root_utilities") {
+        item(key = "root_watch_apk_install") {
             Column {
-                SectionHeader(title = "Watch Maintenance & ADB Tools")
+                SectionHeader(title = "Install Watch APK")
                 Spacer(Modifier.height(WearBridgeTokens.SectionHeaderGap))
-                SurfaceCard {
-                    BridgeActionRow(
-                        title = "Setup Google Wallet / Google Pay & NFC",
-                        summary = if (canWatchAutomation) {
-                            "Enables watch NFC & sets Google Wallet / Google Pay payment defaults"
-                        } else {
-                            "Connect WatchLink or Wireless ADB first"
-                        },
-                        summaryMaxLines = 2,
-                        enabled = canWatchAutomation,
-                        onClick = { onAction(AppUiAction.SetupWatchGoogleWallet) },
-                    )
-                    CardDivider()
-                    BridgeActionRow(
-                        title = "Health Platform Dev Mode & ADB Keeper",
-                        summary = if (canWatchAutomation) {
-                            "Enables Health Platform dev mode, adb_wifi_enabled & SHM/LibreWrist sensor perms"
-                        } else {
-                            "Connect WatchLink or Wireless ADB first"
-                        },
-                        summaryMaxLines = 2,
-                        enabled = canWatchAutomation,
-                        onClick = { onAction(AppUiAction.SetupWatchDevAndHealthPlatform) },
-                    )
-                    CardDivider()
-                    BridgeActionRow(
-                        title = "UAD / GitHub Watch Debloat Presets",
-                        summary = "Batch freeze/restore Telemetry, Bixby, Factory/Knox, Continuity, Fonts & Faces",
-                        summaryMaxLines = 2,
-                        onClick = { showDebloatPresetsDialog = true },
-                    )
-                    CardDivider()
-                    BridgeActionRow(
-                        title = "Custom Watch Home Screen & Launcher",
-                        summary = if (watchCommandReady) "Inspect current watch home/RAM, set custom launcher, or dump packages" else "Connect Watch ADB or WatchHook BT first",
-                        summaryMaxLines = 2,
-                        enabled = watchCommandReady,
-                        onClick = { showCustomLauncherDialog = true },
-                    )
-                    CardDivider()
-                    BridgeActionRow(
-                        title = "Run Watch Shell Command",
-                        summary = if (watchCommandReady) "Execute custom shell or su command via ${if (adbReady) "ADB" else "WatchHook BT"}" else "Connect Watch ADB or WatchHook BT first",
-                        summaryMaxLines = 1,
-                        enabled = watchCommandReady,
-                        onClick = { showAdbShellDialog = true },
-                    )
-                    CardDivider()
-                    BridgeActionRow(
-                        title = "Reboot Watch",
-                        summary = if (watchCommandReady) "Reboot watch via ${if (adbReady) "ADB" else "WatchHook BT"}" else "Connect Watch ADB or WatchHook BT first",
-                        summaryMaxLines = 1,
-                        enabled = watchCommandReady,
-                        onClick = { onAction(AppUiAction.RebootWatchAdb) },
-                    )
-                }
+                WatchApkInstallCard(
+                    state = state,
+                    onAction = onAction,
+                )
             }
         }
 
@@ -924,26 +861,11 @@ fun RootScreen(
                     )
                     CardDivider()
                     BridgeActionRow(
-                        title = "Watch4 One UI 8 Root Setup Guide",
-                        summary = "Bootloader unlock, Bifrost JZG3, & /sdcard/WearBridge/watch_root/ staging",
-                        summaryMaxLines = 2,
-                        onClick = { showWatch4RootGuide = true },
-                    )
-                }
-            }
-        }
-
-        if (adb.lastOutput.isNotBlank()) {
-            item(key = "watch_adb_last_output") {
-                SurfaceCard {
-                    val previewLines = adb.lastOutput.lines().takeLast(14).joinToString("\n")
-                    BridgeActionRow(
-                        title = "Latest Watch ADB / Root Output (Tap to Copy)",
-                        summary = previewLines,
-                        summaryMaxLines = 14,
-                        onClick = {
-                            onAction(AppUiAction.CopyText("Watch ADB Output", adb.lastOutput))
-                        },
+                        title = "Reboot Watch",
+                        summary = if (watchCommandReady) "Reboot watch via ${if (adbReady) "ADB" else "WatchHook BT"}" else "Connect Watch ADB or WatchHook BT first",
+                        summaryMaxLines = 1,
+                        enabled = watchCommandReady,
+                        onClick = { onAction(AppUiAction.RebootWatchAdb) },
                     )
                 }
             }
@@ -959,76 +881,6 @@ fun RootScreen(
         onConnect = { ep, pairEp, pairCode ->
             showAdbConnectDialog = false
             onAction(AppUiAction.ConnectWatchAdb(endpoint = ep, pairEndpoint = pairEp, pairCode = pairCode))
-        },
-    )
-
-    AdbShellDialog(
-        show = showAdbShellDialog,
-        watchRootActive = adb.watchRootActive,
-        onDismiss = { showAdbShellDialog = false },
-        onRun = { cmd, asRoot ->
-            showAdbShellDialog = false
-            onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = asRoot))
-        },
-    )
-
-    DebloatPresetsDialog(
-        show = showDebloatPresetsDialog,
-        canSendWatchLink = canWatchLink,
-        adbConnected = adbReady,
-        onDismiss = { showDebloatPresetsDialog = false },
-        onRunPackageAction = { action, pkg, preferAdb ->
-            showDebloatPresetsDialog = false
-            if (preferAdb) {
-                val cmd = if (action == "enable") "pm enable $pkg" else "pm disable-user --user 0 $pkg"
-                onAction(AppUiAction.RunWatchAdbCommand(command = cmd, asRoot = false))
-            } else {
-                val args = buildString(96) {
-                    append('{')
-                    PureJson.appendKey(this, "action", first = true)
-                    PureJson.appendString(this, action)
-                    PureJson.appendKey(this, "pkg", first = false)
-                    PureJson.appendString(this, pkg)
-                    append('}')
-                }
-                onAction(AppUiAction.RunWatchPluginCommand(WatchPluginCommand.PACKAGE_MANAGE, args))
-            }
-        },
-        onRunBatchPreset = { presetId, restore, preferAdb ->
-            showDebloatPresetsDialog = false
-            onAction(AppUiAction.RunWatchDebloatPreset(presetId = presetId, restore = restore, preferAdb = preferAdb))
-        },
-    )
-
-    CustomHomeLauncherDialog(
-        show = showCustomLauncherDialog,
-        adbConnected = watchCommandReady,
-        onDismiss = { showCustomLauncherDialog = false },
-        onInspectHome = {
-            showCustomLauncherDialog = false
-            onAction(AppUiAction.InspectWatchHomeLauncher)
-        },
-        onSetHome = { target ->
-            showCustomLauncherDialog = false
-            onAction(AppUiAction.SetWatchHomeLauncher(target))
-        },
-        onDumpPackages = {
-            showCustomLauncherDialog = false
-            onAction(AppUiAction.DumpWatchPackages)
-        },
-        onOpenHomeSettings = {
-            showCustomLauncherDialog = false
-            onAction(AppUiAction.RunWatchAdbCommand("am start -a android.settings.HOME_SETTINGS", asRoot = false))
-        },
-    )
-
-    Watch4RootGuideDialog(
-        show = showWatch4RootGuide,
-        adbReady = adbReady,
-        onDismiss = { showWatch4RootGuide = false },
-        onCheckReadiness = {
-            showWatch4RootGuide = false
-            onAction(AppUiAction.CheckWatch4RootReadiness)
         },
     )
 }

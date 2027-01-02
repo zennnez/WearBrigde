@@ -65,7 +65,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "cn.com.nameidi.wearbridge.watchhook"
+        applicationId = "cn.com.nameidi.wearbridge"
         minSdk = 30
         targetSdk = 36
         versionCode = 1

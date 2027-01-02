@@ -78,6 +78,8 @@ fun CompanionToolsSection(
     val canWatchAutomation = canWatchLink || (adb.connected && !adb.busy)
     val adbReady = adb.connected && !adb.busy
     val adbHint = if (adbReady) null else "Connect Watch Wireless ADB first"
+    val watchCommandReady = adbReady || (state.watchHook.moduleInstalled && !state.watchHook.busy && !adb.busy)
+    val watchCmdHint = if (watchCommandReady) null else "Connect Watch ADB or WatchHook BT first"
 
     var showExportDirDialog by remember { mutableStateOf(false) }
     var showWatchAliasDialog by remember { mutableStateOf(false) }
@@ -288,25 +290,25 @@ fun CompanionToolsSection(
                 CardDivider()
                 BridgeActionRow(
                     title = "Custom Watch Home Screen & Launcher",
-                    summary = adbHint ?: "Inspect current watch home/RAM, set custom launcher, or dump packages",
+                    summary = watchCmdHint ?: "Inspect current watch home/RAM, set custom launcher, or dump packages",
                     summaryMaxLines = 2,
-                    enabled = adbReady,
+                    enabled = watchCommandReady,
                     onClick = { showCustomLauncherDialog = true },
                 )
                 CardDivider()
                 BridgeActionRow(
-                    title = "Run Watch Shell Command (ADB)",
-                    summary = adbHint ?: "Execute custom shell or su command directly on the watch",
+                    title = "Run Watch Shell Command",
+                    summary = watchCmdHint ?: "Execute custom shell or su command via ${if (adbReady) "ADB" else "WatchHook BT"}",
                     summaryMaxLines = 1,
-                    enabled = adbReady,
+                    enabled = watchCommandReady,
                     onClick = { showAdbShellDialog = true },
                 )
                 CardDivider()
                 BridgeActionRow(
-                    title = "Reboot Watch (ADB)",
-                    summary = adbHint ?: "Reboot watch after troubleshooting",
+                    title = "Reboot Watch",
+                    summary = watchCmdHint ?: "Reboot watch via ${if (adbReady) "ADB" else "WatchHook BT"}",
                     summaryMaxLines = 1,
-                    enabled = adbReady,
+                    enabled = watchCommandReady,
                     onClick = { onAction(AppUiAction.RebootWatchAdb) },
                 )
                 if (adb.discoveredEndpoints.isNotEmpty()) {
@@ -472,7 +474,7 @@ fun CompanionToolsSection(
 
     CustomHomeLauncherDialog(
         show = showCustomLauncherDialog,
-        adbConnected = adbReady,
+        adbConnected = watchCommandReady,
         onDismiss = { showCustomLauncherDialog = false },
         onInspectHome = {
             showCustomLauncherDialog = false
